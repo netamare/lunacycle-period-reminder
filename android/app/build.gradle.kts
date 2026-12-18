@@ -5,6 +5,13 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Firebase projects provide this file after registering the Android app.
+// Leave the plugin unapplied until the configuration is present so a clean
+// checkout continues to build and the app can show an actionable setup error.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 android {
     namespace = "com.example.lunacycle"
     compileSdk = flutter.compileSdkVersion
