@@ -1,13 +1,11 @@
-import 'package:firebase_auth/firebase_auth.dart' as firebase;
-import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_sign_in/google_sign_in.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 class AuthUser {
-  const AuthUser({required this.id, this.email});
+  const AuthUser({required this.id, this.email, this.emailVerified = false});
   final String id;
   final String? email;
+  final bool emailVerified;
 }
 
 class AuthFailure implements Exception {
@@ -21,126 +19,112 @@ abstract interface class AuthRepository {
   Stream<AuthUser?> get authStateChanges;
   AuthUser? get currentUser;
   Future<AuthUser> signIn(String email, String password);
+  Future<bool> signInWithGoogle();
   Future<AuthUser> register(String email, String password, String fullName);
-  Future<AuthUser> signInWithGoogle();
   Future<void> sendPasswordReset(String email);
   Future<void> signOut();
 }
 
 final authRepositoryProvider = Provider<AuthRepository>(
-  (ref) => FirebaseAuthRepository(),
+  (ref) => SupabaseAuthRepository(),
+);
+final authStateProvider = StreamProvider<AuthUser?>(
+  (ref) => ref.watch(authRepositoryProvider).authStateChanges,
 );
 
-final authStateProvider = StreamProvider<AuthUser?>((ref) {
-  return ref.watch(authRepositoryProvider).authStateChanges;
-});
-
-/// Firebase values can be supplied with `--dart-define`; native apps may use
-/// their usual Google services plist or JSON configuration instead.
-class FirebaseAuthRepository implements AuthRepository {
-  FirebaseAuthRepository({firebase.FirebaseAuth? auth}) : _auth = auth;
-
-  firebase.FirebaseAuth? _auth;
-  Future<firebase.FirebaseAuth>? _initializeFuture;
-  bool _googleInitialized = false;
-
-  static const _apiKey = String.fromEnvironment('FIREBASE_API_KEY');
-  static const _appId = String.fromEnvironment('FIREBASE_APP_ID');
-  static const _messagingSenderId = String.fromEnvironment(
-    'FIREBASE_MESSAGING_SENDER_ID',
+class SupabaseAuthRepository implements AuthRepository {
+  SupabaseAuthRepository({SupabaseClient? client}) : _client = client;
+  SupabaseClient? _client;
+  static const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
+  static const publishableKey = String.fromEnvironment(
+    'SUPABASE_PUBLISHABLE_KEY',
   );
-  static const _projectId = String.fromEnvironment('FIREBASE_PROJECT_ID');
-  static const _authDomain = String.fromEnvironment('FIREBASE_AUTH_DOMAIN');
-  static const _storageBucket = String.fromEnvironment(
-    'FIREBASE_STORAGE_BUCKET',
-  );
-  static const _googleClientId = String.fromEnvironment('GOOGLE_CLIENT_ID');
-  static const _googleServerClientId = String.fromEnvironment(
-    'GOOGLE_SERVER_CLIENT_ID',
+  static const authRedirectUrl = String.fromEnvironment(
+    'SUPABASE_AUTH_REDIRECT_URL',
+    defaultValue: 'com.example.lunacycle://auth-callback',
   );
 
-  @override
-  Stream<AuthUser?> get authStateChanges async* {
-    final auth = await _readyAuth();
-    yield* auth.authStateChanges().map(_mapUser);
+  SupabaseClient get _supabase {
+    if (_client != null) return _client!;
+    if (supabaseUrl.isEmpty || publishableKey.isEmpty) {
+      throw const AuthFailure(
+        'Supabase is not configured. Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY using --dart-define.',
+      );
+    }
+    try {
+      return _client = Supabase.instance.client;
+    } on Object {
+      throw const AuthFailure(
+        'Supabase is not initialized. Restart the app with its build-time configuration.',
+      );
+    }
   }
 
+  AuthUser _map(User user) => AuthUser(
+    id: user.id,
+    email: user.email,
+    emailVerified: user.emailConfirmedAt != null,
+  );
   @override
   AuthUser? get currentUser {
     try {
-      return _mapUser((_auth ?? firebase.FirebaseAuth.instance).currentUser);
+      final user = _supabase.auth.currentUser;
+      return user == null ? null : _map(user);
     } on Object {
       return null;
     }
   }
 
-  Future<firebase.FirebaseAuth> _readyAuth() =>
-      _initializeFuture ??= _initializeFirebase();
-
-  Future<firebase.FirebaseAuth> _initializeFirebase() async {
-    if (_auth != null) return _auth!;
-    try {
-      if (Firebase.apps.isEmpty) {
-        final options = _optionsFromDefines();
-        if (kIsWeb && options == null) {
-          throw const AuthFailure(
-            'Firebase is not configured for web. Add your Firebase web app '
-            'values as FIREBASE_API_KEY, FIREBASE_APP_ID, '
-            'FIREBASE_MESSAGING_SENDER_ID and FIREBASE_PROJECT_ID dart defines, '
-            'then enable Email/Password and Google in Firebase Authentication.',
-          );
-        }
-        await Firebase.initializeApp(options: options);
-      }
-      _auth = firebase.FirebaseAuth.instance;
-      return _auth!;
-    } on AuthFailure {
-      rethrow;
-    } on Object catch (error) {
-      throw AuthFailure(
-        'Firebase is not configured for this app. Add the Firebase project '
-        'configuration (GoogleService-Info.plist / google-services.json or '
-        'FlutterFire options), enable Email/Password and Google providers, '
-        'then rebuild. Details: $error',
-      );
-    }
-  }
-
-  FirebaseOptions? _optionsFromDefines() {
-    final values = [_apiKey, _appId, _messagingSenderId, _projectId];
-    if (values.every((value) => value.isEmpty)) return null;
-    if (values.any((value) => value.isEmpty)) {
-      throw const AuthFailure(
-        'Firebase configuration is incomplete. Provide FIREBASE_API_KEY, '
-        'FIREBASE_APP_ID, FIREBASE_MESSAGING_SENDER_ID and FIREBASE_PROJECT_ID.',
-      );
-    }
-    return FirebaseOptions(
-      apiKey: _apiKey,
-      appId: _appId,
-      messagingSenderId: _messagingSenderId,
-      projectId: _projectId,
-      authDomain: _authDomain.isEmpty
-          ? '$_projectId.firebaseapp.com'
-          : _authDomain,
-      storageBucket: _storageBucket.isEmpty ? null : _storageBucket,
-    );
-  }
+  @override
+  Stream<AuthUser?> get authStateChanges => _supabase.auth.onAuthStateChange
+      .map((event) => event.session == null ? null : _map(event.session!.user));
 
   @override
   Future<AuthUser> signIn(String email, String password) async {
     try {
-      final result = await (await _readyAuth()).signInWithEmailAndPassword(
+      final result = await _supabase.auth.signInWithPassword(
         email: email.trim(),
         password: password,
       );
-      return _requiredUser(result.user);
+      final user = result.user;
+      if (user == null || result.session == null) {
+        throw const AuthFailure(
+          'Sign-in did not create a session. Confirm your email, then try again.',
+        );
+      }
+      if (user.emailConfirmedAt == null) {
+        await _supabase.auth.signOut();
+        throw const AuthFailure(
+          'Please verify your email using the link we sent before signing in.',
+        );
+      }
+      return _map(user);
     } on AuthFailure {
       rethrow;
-    } on firebase.FirebaseAuthException catch (error) {
-      throw AuthFailure(_messageFor(error));
-    } on Object catch (error) {
-      throw AuthFailure('Could not sign in. Please try again. Details: $error');
+    } on AuthException catch (e) {
+      throw AuthFailure(_message(e));
+    } on Object {
+      throw const AuthFailure(
+        'Could not sign in. Check your connection and try again.',
+      );
+    }
+  }
+
+  /// Starts Google OAuth and returns whether the browser flow launched.
+  /// The eventual authenticated session arrives through [authStateChanges].
+  @override
+  Future<bool> signInWithGoogle() async {
+    try {
+      return await _supabase.auth.signInWithOAuth(
+        OAuthProvider.google,
+        redirectTo: authRedirectUrl,
+      );
+    } on AuthException catch (e) {
+      throw AuthFailure(_message(e));
+    } on Object {
+      throw const AuthFailure(
+        'Could not start Google sign-in. Please try again.',
+      );
     }
   }
 
@@ -151,108 +135,26 @@ class FirebaseAuthRepository implements AuthRepository {
     String fullName,
   ) async {
     try {
-      final auth = await _readyAuth();
-      final result = await auth.createUserWithEmailAndPassword(
+      final result = await _supabase.auth.signUp(
         email: email.trim(),
         password: password,
+        data: {'full_name': fullName.trim()},
+        emailRedirectTo: authRedirectUrl.isEmpty ? null : authRedirectUrl,
       );
-      try {
-        await result.user?.updateDisplayName(fullName.trim());
-      } on firebase.FirebaseAuthException {
-        // Account creation already succeeded. A profile-label failure should
-        // not keep an authenticated user on the registration form.
-      }
-      return _requiredUser(result.user);
-    } on AuthFailure {
-      rethrow;
-    } on firebase.FirebaseAuthException catch (error) {
-      throw AuthFailure(_messageFor(error));
-    } on Object catch (error) {
-      throw AuthFailure(
-        'Could not create your account. Please try again. Details: $error',
-      );
-    }
-  }
-
-  @override
-  Future<AuthUser> signInWithGoogle() async {
-    final auth = await _readyAuth();
-    if (kIsWeb) {
-      try {
-        final result = await auth.signInWithPopup(
-          firebase.GoogleAuthProvider(),
-        );
-        return _requiredUser(result.user);
-      } on firebase.FirebaseAuthException catch (error) {
-        throw AuthFailure(_messageForGoogle(error));
-      } on Object catch (error) {
-        throw AuthFailure(
-          'Google sign-in could not start. Check your Firebase web app and '
-          'authorized domains. Details: $error',
-        );
-      }
-    }
-
-    if (!{
-      TargetPlatform.android,
-      TargetPlatform.iOS,
-      TargetPlatform.macOS,
-    }.contains(defaultTargetPlatform)) {
-      throw const AuthFailure(
-        'Google sign-in is available on Android, iOS, macOS and web. This '
-        'platform does not have a Google sign-in provider configured.',
-      );
-    }
-
-    try {
-      final google = GoogleSignIn.instance;
-      if (!_googleInitialized) {
-        await google.initialize(
-          clientId: _googleClientId.isEmpty ? null : _googleClientId,
-          serverClientId: _googleServerClientId.isEmpty
-              ? null
-              : _googleServerClientId,
-        );
-        _googleInitialized = true;
-      }
-      final account = await google.authenticate();
-      final idToken = account.authentication.idToken;
-      if (idToken == null || idToken.isEmpty) {
+      final user = result.user;
+      if (user == null) {
         throw const AuthFailure(
-          'Google did not return an ID token. Check the OAuth client IDs and '
-          'Android SHA fingerprints / iOS URL scheme in Firebase.',
+          'Supabase did not return an account. Please try again.',
         );
       }
-      final credential = firebase.GoogleAuthProvider.credential(
-        idToken: idToken,
-      );
-      final result = await auth.signInWithCredential(credential);
-      return _requiredUser(result.user);
+      return _map(user);
     } on AuthFailure {
       rethrow;
-    } on GoogleSignInException catch (error) {
-      switch (error.code) {
-        case GoogleSignInExceptionCode.canceled:
-          throw const AuthFailure('Google sign-in was canceled.');
-        case GoogleSignInExceptionCode.clientConfigurationError:
-        case GoogleSignInExceptionCode.providerConfigurationError:
-          throw AuthFailure(
-            'Google sign-in is misconfigured. Add the Android/iOS OAuth '
-            'client IDs, package name and signing SHA fingerprints, then '
-            'enable Google in Firebase. ${error.description ?? ''}',
-          );
-        default:
-          throw AuthFailure(
-            'Google sign-in could not complete. ${error.description ?? error}',
-          );
-      }
-    } on firebase.FirebaseAuthException catch (error) {
-      throw AuthFailure(_messageForGoogle(error));
-    } on Object catch (error) {
-      throw AuthFailure(
-        'Google sign-in is not configured. Add the Google OAuth client IDs, '
-        'register this app in Firebase, and enable Google under '
-        'Authentication → Sign-in method. Details: $error',
+    } on AuthException catch (e) {
+      throw AuthFailure(_message(e));
+    } on Object {
+      throw const AuthFailure(
+        'Could not create your account. Check your connection and try again.',
       );
     }
   }
@@ -260,14 +162,15 @@ class FirebaseAuthRepository implements AuthRepository {
   @override
   Future<void> sendPasswordReset(String email) async {
     try {
-      await (await _readyAuth()).sendPasswordResetEmail(email: email.trim());
-    } on AuthFailure {
-      rethrow;
-    } on firebase.FirebaseAuthException catch (error) {
-      throw AuthFailure(_messageFor(error));
-    } on Object catch (error) {
-      throw AuthFailure(
-        'Could not send a recovery email. Please try again. Details: $error',
+      await _supabase.auth.resetPasswordForEmail(
+        email.trim(),
+        redirectTo: authRedirectUrl.isEmpty ? null : authRedirectUrl,
+      );
+    } on AuthException catch (e) {
+      throw AuthFailure(_message(e));
+    } on Object {
+      throw const AuthFailure(
+        'Could not send a recovery email. Check your connection and try again.',
       );
     }
   }
@@ -275,60 +178,36 @@ class FirebaseAuthRepository implements AuthRepository {
   @override
   Future<void> signOut() async {
     try {
-      final auth = await _readyAuth();
-      await auth.signOut();
-      if (!kIsWeb && _googleInitialized) {
-        await GoogleSignIn.instance.signOut();
-      }
-    } on AuthFailure {
-      rethrow;
-    } on firebase.FirebaseAuthException catch (error) {
-      throw AuthFailure(_messageFor(error));
-    } on Object catch (error) {
-      throw AuthFailure('Could not sign out. Please try again. $error');
+      await _supabase.auth.signOut();
+    } on AuthException catch (e) {
+      throw AuthFailure(_message(e));
+    } on Object {
+      throw const AuthFailure('Could not sign out. Please try again.');
     }
   }
 
-  static AuthUser? _mapUser(firebase.User? user) =>
-      user == null ? null : AuthUser(id: user.uid, email: user.email);
-
-  static AuthUser _requiredUser(firebase.User? user) {
-    if (user == null) {
-      throw const AuthFailure(
-        'Authentication completed without a user profile. Please try again.',
-      );
+  String _message(AuthException e) {
+    final text = e.message.toLowerCase();
+    if (text.contains('already registered') ||
+        text.contains('already exists')) {
+      return 'An account already exists for this email.';
     }
-    return AuthUser(id: user.uid, email: user.email);
+    if (text.contains('invalid login credentials')) {
+      return 'Email or password is incorrect.';
+    }
+    if (text.contains('email not confirmed')) {
+      return 'Please verify your email using the link we sent before signing in.';
+    }
+    if (text.contains('password') &&
+        (text.contains('weak') || text.contains('least'))) {
+      return 'Choose a stronger password.';
+    }
+    if (text.contains('rate limit')) {
+      return 'Too many attempts. Wait a moment and retry.';
+    }
+    if (text.contains('network') || text.contains('socket')) {
+      return 'Check your internet connection and retry.';
+    }
+    return e.message;
   }
-
-  static String _messageFor(firebase.FirebaseAuthException error) =>
-      switch (error.code) {
-        'email-already-in-use' => 'An account already exists for this email.',
-        'invalid-email' => 'Enter a valid email address.',
-        'weak-password' => 'Choose a stronger password.',
-        'user-disabled' => 'This account is disabled. Contact support.',
-        'user-not-found' ||
-        'wrong-password' ||
-        'invalid-credential' => 'Email or password is incorrect.',
-        'too-many-requests' => 'Too many attempts. Wait a moment and retry.',
-        'network-request-failed' => 'Check your internet connection and retry.',
-        'operation-not-allowed' =>
-          'Email/Password sign-in is disabled in Firebase Authentication.',
-        'configuration-not-found' =>
-          'Firebase Authentication is not configured for this app.',
-        _ => error.message ?? 'Authentication failed (${error.code}).',
-      };
-
-  static String _messageForGoogle(
-    firebase.FirebaseAuthException error,
-  ) => switch (error.code) {
-    'operation-not-allowed' =>
-      'Google sign-in is disabled. Enable Google under Firebase Authentication → Sign-in method.',
-    'unauthorized-domain' =>
-      'This web domain is not authorized in Firebase Authentication.',
-    'account-exists-with-different-credential' =>
-      'An account already exists with another sign-in method for this email.',
-    'network-request-failed' => 'Check your internet connection and retry.',
-    _ => error.message ?? 'Google sign-in failed (${error.code}).',
-  };
 }

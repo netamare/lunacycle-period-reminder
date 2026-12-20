@@ -54,7 +54,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       }.contains(location);
 
       if (location == AppRoutes.dashboard && !signedIn) {
-        return AppRoutes.welcome;
+        return AppRoutes.login;
       }
       if (signedIn && isPublicAuthRoute) return AppRoutes.dashboard;
       return null;

@@ -1,33 +1,19 @@
-# Firebase authentication setup
+# Supabase authentication setup
 
-Authentication is backed by Firebase Auth. No Firebase project configuration is
-included in this checkout, so the app keeps users on the welcome/auth screens
-and shows setup guidance until a real Firebase project is configured.
+LunaCycle uses Supabase Auth for email and password accounts. Provide the project URL and **publishable** key at build time:
 
-1. Create or select a Firebase project and add the LunaCycle Android, iOS, and
-   web apps with the identifiers used by this project.
-2. In **Authentication → Sign-in method**, enable **Email/Password** and
-   **Google**. Add the deployed web hosts to **Authorized domains**.
-3. For Android, place the matching `google-services.json` in `android/app/`.
-   The Google Services Gradle plugin is applied only when that file exists. Add
-   the debug and release SHA-1/SHA-256 fingerprints to the Android Firebase
-   app. Google sign-in uses the web OAuth client as its server client ID.
-4. For iOS and macOS, add the matching `GoogleService-Info.plist` to the Runner
-   target and ensure its URL scheme is included. Set the app bundle identifiers
-   to match the Firebase apps.
-5. For web, pass the Firebase web app values at build/run time:
+```text
+flutter run --dart-define=SUPABASE_URL=https://YOUR_PROJECT.supabase.co --dart-define=SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+```
 
-   ```text
-   --dart-define=FIREBASE_API_KEY=...
-   --dart-define=FIREBASE_APP_ID=...
-   --dart-define=FIREBASE_MESSAGING_SENDER_ID=...
-   --dart-define=FIREBASE_PROJECT_ID=...
-   --dart-define=FIREBASE_AUTH_DOMAIN=...
-   ```
+Use the same defines for release builds. The publishable key is intended for client apps; never put a secret or service-role key in the app.
 
-   When needed, provide `GOOGLE_CLIENT_ID` and `GOOGLE_SERVER_CLIENT_ID` dart
-   defines for the native Google Sign-In SDKs.
+Android's callback is `com.example.lunacycle://auth-callback`, matching `applicationId` in `android/app/build.gradle.kts` and the `VIEW` intent filter in `AndroidManifest.xml`. The app uses this as the default `SUPABASE_AUTH_REDIRECT_URL` for email verification, password recovery, and Google OAuth. Add this exact URL to **Authentication → URL Configuration → Redirect URLs**. It can be overridden at build time with `--dart-define=SUPABASE_AUTH_REDIRECT_URL=...` only if the platform deep-link registration is changed to match.
 
-After configuration, rebuild the app. Email/password account creation, login,
-Google sign-in and password recovery use Firebase Auth; the dashboard is
-available only while Firebase reports an authenticated user.
+For Google OAuth, enable the Google provider under **Authentication → Providers** and configure its Google client credentials. The OAuth method launches the provider flow and auth state updates when Supabase returns to the registered callback.
+
+In Supabase Dashboard, open **Authentication → Providers → Email** and enable email/password. Set **Confirm email** on to require verification. Set the **Site URL** and add each app/web callback URL under **Authentication → URL Configuration → Redirect URLs**. Configure SMTP under **Authentication → SMTP Settings** for reliable production verification and password recovery email delivery. For local development, Supabase's default mail service has delivery limits.
+
+New accounts with confirmation enabled are told to verify their address and remain on the registration screen. After clicking the email link, users can log in; unverified accounts cannot enter the dashboard. Password recovery sends Supabase's reset email.
+
+Firebase Core remains a dependency because other project features may use Firebase. Firebase Auth and Google Sign-In are removed.

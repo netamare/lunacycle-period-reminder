@@ -25,7 +25,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   Future<void> _signOut() async {
     try {
       await ref.read(authRepositoryProvider).signOut();
-      if (mounted) context.go(AppRoutes.welcome);
+      if (mounted) context.go(AppRoutes.login);
     } on AuthFailure catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(

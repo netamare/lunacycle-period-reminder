@@ -186,8 +186,6 @@ class LunaButton extends StatelessWidget {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const _GoogleMark(),
-                const SizedBox(width: 10),
                 Text(
                   label,
                   style: const TextStyle(fontWeight: FontWeight.w600),
@@ -252,19 +250,6 @@ class LunaButton extends StatelessWidget {
               ),
             ),
           ),
-  );
-}
-
-class _GoogleMark extends StatelessWidget {
-  const _GoogleMark();
-  @override
-  Widget build(BuildContext context) => const Text(
-    'G',
-    style: TextStyle(
-      fontWeight: FontWeight.w800,
-      fontSize: 20,
-      color: Color(0xFF4285F4),
-    ),
   );
 }
 
@@ -407,9 +392,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     );
   }
 
-  Future<void> _googleSignIn() =>
-      _authenticate((repository) => repository.signInWithGoogle());
-
   Future<void> _authenticate(
     Future<AuthUser> Function(AuthRepository repository) operation,
   ) async {
@@ -503,15 +485,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             loading: _loading,
             onPressed: _submit,
           ),
-          const SizedBox(height: 20),
-          const _OrDivider(),
-          const SizedBox(height: 17),
-          LunaButton(
-            label: 'Continue with Google',
-            outlined: true,
-            loading: _loading,
-            onPressed: _googleSignIn,
-          ),
           const SizedBox(height: 22),
           Center(
             child: Wrap(
@@ -586,16 +559,22 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     );
   }
 
-  Future<void> _googleSignIn() =>
-      _authenticate((repository) => repository.signInWithGoogle());
-
   Future<void> _authenticate(
     Future<AuthUser> Function(AuthRepository repository) operation,
   ) async {
     setState(() => _loading = true);
     try {
       await operation(ref.read(authRepositoryProvider));
-      if (mounted) context.go(AppRoutes.dashboard);
+      if (mounted) {
+        final user = ref.read(authRepositoryProvider).currentUser;
+        if (user != null) {
+          context.go(AppRoutes.dashboard);
+        } else {
+          _feedback(
+            'Account created. Check your inbox and verify your email before logging in.',
+          );
+        }
+      }
     } on AuthFailure catch (error) {
       if (mounted) _feedback(error.message);
     } on Object catch (error) {
@@ -724,15 +703,6 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
             icon: Icons.arrow_forward_rounded,
             loading: _loading,
             onPressed: _submit,
-          ),
-          const SizedBox(height: 18),
-          const _OrDivider(),
-          const SizedBox(height: 15),
-          LunaButton(
-            label: 'Continue with Google',
-            outlined: true,
-            loading: _loading,
-            onPressed: _googleSignIn,
           ),
           const SizedBox(height: 20),
           Center(
@@ -989,28 +959,6 @@ class _PolicyLink extends StatelessWidget {
         fontWeight: FontWeight.w600,
       ),
     ),
-  );
-}
-
-class _OrDivider extends StatelessWidget {
-  const _OrDivider();
-  @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      Expanded(child: Divider(color: lunaText.withValues(alpha: .12))),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 13),
-        child: Text(
-          'OR',
-          style: TextStyle(
-            color: lunaText.withValues(alpha: .48),
-            fontSize: 11,
-            letterSpacing: 1,
-          ),
-        ),
-      ),
-      Expanded(child: Divider(color: lunaText.withValues(alpha: .12))),
-    ],
   );
 }
 
