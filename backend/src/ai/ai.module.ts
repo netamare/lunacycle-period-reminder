@@ -4,10 +4,11 @@ import { AiService } from './ai.service';
 import { ContextModule } from './context/context.module';
 import { ConversationsModule } from './conversations/conversations.module';
 import { SuggestionsModule } from './suggestions/suggestions.module';
+import { CycleModule } from '../cycle/cycle.module';
 
 @Module({
   controllers: [AiController],
   providers: [AiService],
-  imports: [ContextModule, ConversationsModule, SuggestionsModule]
+  imports: [ContextModule, ConversationsModule, SuggestionsModule, CycleModule]
 })
 export class AiModule {}
