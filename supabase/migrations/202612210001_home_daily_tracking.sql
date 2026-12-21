@@ -83,16 +83,73 @@ alter table public.daily_logs
   alter column water_glasses drop default;
 
 do $$
+declare
+  constraint_spec record;
+  actual_definition text;
+  normalized_definition text;
 begin
-  if not exists (select 1 from pg_constraint where conrelid = 'public.daily_logs'::regclass and conname = 'daily_logs_home_water_nonnegative') then
-    alter table public.daily_logs add constraint daily_logs_home_water_nonnegative check (water_glasses is null or water_glasses >= 0) not valid;
-  end if;
-  if not exists (select 1 from pg_constraint where conrelid = 'public.daily_logs'::regclass and conname = 'daily_logs_home_sleep_range') then
-    alter table public.daily_logs add constraint daily_logs_home_sleep_range check (sleep_hours is null or sleep_hours between 0 and 24) not valid;
-  end if;
-  if not exists (select 1 from pg_constraint where conrelid = 'public.daily_logs'::regclass and conname = 'daily_logs_home_energy_range') then
-    alter table public.daily_logs add constraint daily_logs_home_energy_range check (energy_level is null or energy_level between 1 and 5) not valid;
-  end if;
+  for constraint_spec in
+    select * from (values
+      ('daily_logs_home_water_nonnegative', 'water_glasses is null or water_glasses >= 0'),
+      ('daily_logs_home_sleep_range', 'sleep_hours is null or sleep_hours between 0 and 24'),
+      ('daily_logs_home_energy_range', 'energy_level is null or energy_level between 1 and 5')
+    ) as expected(name, expression)
+  loop
+    select pg_get_constraintdef(c.oid)
+      into actual_definition
+    from pg_constraint c
+    where c.conrelid = 'public.daily_logs'::regclass
+      and c.conname = constraint_spec.name;
+
+    if actual_definition is null then
+      execute format(
+        'alter table public.daily_logs add constraint %I check (%s) not valid',
+        constraint_spec.name,
+        constraint_spec.expression
+      );
+      select pg_get_constraintdef(c.oid)
+        into actual_definition
+      from pg_constraint c
+      where c.conrelid = 'public.daily_logs'::regclass
+        and c.conname = constraint_spec.name;
+    end if;
+
+    normalized_definition := lower(regexp_replace(
+      replace(replace(actual_definition, '(', ''), ')', ''),
+      '[[:space:]";]', '', 'g'
+    ));
+    normalized_definition := replace(normalized_definition, 'notvalid', '');
+    normalized_definition := regexp_replace(
+      normalized_definition,
+      '::(numeric|integer|smallint|bigint|real|doubleprecision)',
+      '',
+      'g'
+    );
+    normalized_definition := replace(
+      normalized_definition,
+      'sleep_hoursbetween0and24',
+      'sleep_hours>=0andsleep_hours<=24'
+    );
+    normalized_definition := replace(
+      normalized_definition,
+      'energy_levelbetween1and5',
+      'energy_level>=1andenergy_level<=5'
+    );
+
+    if constraint_spec.name = 'daily_logs_home_water_nonnegative'
+       and normalized_definition <> 'checkwater_glassesisnullorwater_glasses>=0' then
+      raise exception 'Constraint % has a conflicting definition: %. Expected water_glasses IS NULL OR water_glasses >= 0.',
+        constraint_spec.name, actual_definition;
+    elsif constraint_spec.name = 'daily_logs_home_sleep_range'
+       and normalized_definition <> 'checksleep_hoursisnullorsleep_hours>=0andsleep_hours<=24' then
+      raise exception 'Constraint % has a conflicting definition: %. Expected sleep_hours IS NULL OR sleep_hours BETWEEN 0 AND 24.',
+        constraint_spec.name, actual_definition;
+    elsif constraint_spec.name = 'daily_logs_home_energy_range'
+       and normalized_definition <> 'checkenergy_levelisnullorenergy_level>=1andenergy_level<=5' then
+      raise exception 'Constraint % has a conflicting definition: %. Expected energy_level IS NULL OR energy_level BETWEEN 1 AND 5.',
+        constraint_spec.name, actual_definition;
+    end if;
+  end loop;
 end $$;
 
 -- Abort rather than choose or delete rows when the required unique key is not safe.
@@ -181,7 +238,8 @@ begin
   end if;
 end $$;
 
-grant select, insert, update, delete on table public.daily_logs to authenticated;
+revoke delete on table public.daily_logs from authenticated, public;
+grant select, insert, update on table public.daily_logs to authenticated;
 
 -- Grant sequence access only to sequences owned by daily_logs columns, if any.
 do $$

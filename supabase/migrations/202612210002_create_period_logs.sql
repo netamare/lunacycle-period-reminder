@@ -7,6 +7,8 @@ declare
   relation_oid regclass;
   user_id_attnum smallint;
   existing_type text;
+  existing_constraint_definition text;
+  normalized_constraint_definition text;
 begin
   relation_oid := to_regclass('public.period_logs');
 
@@ -57,6 +59,12 @@ begin
   if exists (select 1 from public.period_logs where end_date is not null and end_date < start_date) then
     raise exception 'public.period_logs contains an end_date before start_date. Review existing rows before applying this migration.';
   end if;
+  if exists (
+    select 1 from public.period_logs
+    where not isfinite(start_date) or (end_date is not null and not isfinite(end_date))
+  ) then
+    raise exception 'public.period_logs contains infinity or -infinity dates. Review existing rows before applying this migration.';
+  end if;
 
   alter table public.period_logs alter column user_id set not null;
   alter table public.period_logs alter column start_date set not null;
@@ -79,13 +87,23 @@ begin
       foreign key (user_id) references auth.users(id) on delete cascade;
   end if;
 
-  if not exists (
-    select 1 from pg_constraint c
-    where c.conrelid = relation_oid and c.conname = 'period_logs_end_not_before_start'
-  ) then
+  select pg_get_constraintdef(c.oid)
+  into existing_constraint_definition
+  from pg_constraint c
+  where c.conrelid = relation_oid and c.conname = 'period_logs_end_not_before_start';
+
+  if existing_constraint_definition is null then
     alter table public.period_logs
       add constraint period_logs_end_not_before_start
       check (end_date is null or end_date >= start_date) not valid;
+  else
+    normalized_constraint_definition := lower(regexp_replace(
+      replace(replace(existing_constraint_definition, '(', ''), ')', ''),
+      '[[:space:]";]', '', 'g'
+    ));
+    if normalized_constraint_definition <> 'checkend_dateisnullorend_date>=start_date' then
+      raise exception 'Constraint period_logs_end_not_before_start has a conflicting definition: %. Inspect it manually.', existing_constraint_definition;
+    end if;
   end if;
 end $$;
 
@@ -121,7 +139,59 @@ alter table public.period_logs enable row level security;
 do $$
 declare
   owner_expression constant text := 'auth.uid()=user_id';
+  policy_row record;
+  expected_permissive text;
+  expected_command text;
+  expected_roles name[];
+  expected_qual text;
+  expected_check text;
+  normalized_qual text;
+  normalized_check text;
 begin
+  -- If a policy name is already taken, require its command, roles and predicates
+  -- to match exactly; never silently reuse a conflicting policy.
+  for policy_row in
+    select policyname, permissive, cmd, roles, qual, with_check
+    from pg_policies
+    where schemaname = 'public' and tablename = 'period_logs'
+      and policyname in (
+        'period_logs_home_owner_select',
+        'period_logs_home_owner_insert',
+        'period_logs_home_owner_update',
+        'period_logs_home_owner_delete',
+        'period_logs_home_owner_guard'
+      )
+  loop
+    expected_permissive := case when policy_row.policyname = 'period_logs_home_owner_guard' then 'RESTRICTIVE' else 'PERMISSIVE' end;
+    expected_command := case
+      when policy_row.policyname = 'period_logs_home_owner_select' then 'SELECT'
+      when policy_row.policyname = 'period_logs_home_owner_insert' then 'INSERT'
+      when policy_row.policyname = 'period_logs_home_owner_update' then 'UPDATE'
+      when policy_row.policyname = 'period_logs_home_owner_delete' then 'DELETE'
+      else 'ALL'
+    end;
+    expected_roles := case when policy_row.policyname = 'period_logs_home_owner_guard'
+      then array['public']::name[] else array['authenticated']::name[] end;
+    expected_qual := case
+      when policy_row.policyname in ('period_logs_home_owner_select', 'period_logs_home_owner_update', 'period_logs_home_owner_delete', 'period_logs_home_owner_guard') then owner_expression
+      else null
+    end;
+    expected_check := case
+      when policy_row.policyname in ('period_logs_home_owner_insert', 'period_logs_home_owner_update', 'period_logs_home_owner_guard') then owner_expression
+      else null
+    end;
+    normalized_qual := case when policy_row.qual is null then null else lower(regexp_replace(replace(replace(policy_row.qual, '(', ''), ')', ''), '[[:space:]";]', '', 'g')) end;
+    normalized_check := case when policy_row.with_check is null then null else lower(regexp_replace(replace(replace(policy_row.with_check, '(', ''), ')', ''), '[[:space:]";]', '', 'g')) end;
+
+    if policy_row.permissive is distinct from expected_permissive
+      or policy_row.cmd is distinct from expected_command
+      or policy_row.roles is distinct from expected_roles
+      or normalized_qual is distinct from expected_qual
+      or normalized_check is distinct from expected_check then
+      raise exception 'Existing policy % has a conflicting definition or role. Inspect pg_policies before applying this migration.', policy_row.policyname;
+    end if;
+  end loop;
+
   if not exists (
     select 1 from pg_policies
     where schemaname = 'public' and tablename = 'period_logs'
