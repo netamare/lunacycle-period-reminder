@@ -10,11 +10,12 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../app.dart';
 import '../auth/auth_repository.dart';
 import '../routing/app_routes.dart';
 import 'insights_screen.dart';
 import 'home_repository.dart';
+import 'profile_screen.dart';
+import 'app_preferences.dart';
 
 const _rose = Color(0xFFCE789D);
 const _plum = Color(0xFF755B88);
@@ -66,7 +67,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: const Color(0xFFFFFAFC),
+    backgroundColor: Theme.of(context).scaffoldBackgroundColor,
     appBar: AppBar(
       title: const Text(
         'LunaCycle',
@@ -87,14 +88,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         const _CalendarBody(),
         const _TrackingBody(),
         const InsightsScreen(),
-        for (final item in _tabs.skip(4))
-          _Placeholder(title: item.$1, icon: item.$2),
+        const ProfileScreen(),
       ],
     ),
     bottomNavigationBar: NavigationBar(
       selectedIndex: _selectedIndex,
       onDestinationSelected: (index) => setState(() => _selectedIndex = index),
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).colorScheme.surface,
       indicatorColor: const Color(0xFFF3EAF7),
       destinations: [
         for (final tab in _tabs)
@@ -1767,6 +1767,7 @@ class _CalendarMonthView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final logs = ref.watch(calendarMonthLogsProvider(month));
+    final appearance = ref.watch(lunaAppearanceProvider);
     return logs.when(
       loading: () =>
           const Center(child: CircularProgressIndicator(color: _rose)),
@@ -1779,8 +1780,12 @@ class _CalendarMonthView extends ConsumerWidget {
         final duration = _averageLoggedPeriodDuration(periods);
         final actualDays = _actualPeriodDays(periods, month);
         final predicted = _predictedCalendarDays(data, month, duration);
-        final fertile = _fertileCalendarDays(data, month);
-        final ovulation = _ovulationCalendarDays(data, month);
+        final fertile = appearance.showFertileEstimate
+            ? _fertileCalendarDays(data, month)
+            : <String>{};
+        final ovulation = appearance.showOvulationEstimate
+            ? _ovulationCalendarDays(data, month)
+            : <String>{};
         final logsByDate = {
           for (final row in rows) row['log_date']?.toString(): row,
         };
@@ -3212,12 +3217,13 @@ class _HeroArtworkPainter extends CustomPainter {
       oldDelegate.detail != detail || oldDelegate.twinkle != twinkle;
 }
 
-class _HomeDashboard extends StatelessWidget {
+class _HomeDashboard extends ConsumerWidget {
   const _HomeDashboard({required this.data, required this.name});
   final HomeData data;
   final String name;
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final appearance = ref.watch(lunaAppearanceProvider);
     final today = data.today ?? const <String, dynamic>{};
     final cycleDay = data.cycleDay;
     final length = data.cycleLength;
@@ -3243,6 +3249,15 @@ class _HomeDashboard extends StatelessWidget {
     final fertileEnd = validCycle
         ? data.lastPeriod!.add(Duration(days: length - 14))
         : null;
+    final visibleOvulation = appearance.showOvulationEstimate
+        ? ovulation
+        : null;
+    final visibleFertileStart = appearance.showFertileEstimate
+        ? fertileStart
+        : null;
+    final visibleFertileEnd = appearance.showFertileEstimate
+        ? fertileEnd
+        : null;
     return SafeArea(
       top: false,
       child: Center(
@@ -3264,7 +3279,13 @@ class _HomeDashboard extends StatelessWidget {
                 daysLeft,
               ),
               const SizedBox(height: 12),
-              _predictionRow(fertileStart, fertileEnd, ovulation),
+              if (appearance.showFertileEstimate ||
+                  appearance.showOvulationEstimate)
+                _predictionRow(
+                  visibleFertileStart,
+                  visibleFertileEnd,
+                  visibleOvulation,
+                ),
               const SizedBox(height: 18),
               _sectionTitle(
                 'Your daily wellness',
@@ -3287,14 +3308,18 @@ class _HomeDashboard extends StatelessWidget {
               const SizedBox(height: 12),
               _SelfCareCorner(phase: phase),
               const SizedBox(height: 18),
-              _WeeklyReport(logs: data.logs),
-              const SizedBox(height: 12),
+              if (appearance.showWeeklyReport) ...[
+                _WeeklyReport(logs: data.logs),
+                const SizedBox(height: 12),
+              ],
               _HistoryCard(data: data),
               const SizedBox(height: 12),
               _RemindersCard(nextPeriod: nextPeriod),
               const SizedBox(height: 12),
-              _AffirmationCard(phase: phase),
-              const SizedBox(height: 12),
+              if (appearance.showAffirmation) ...[
+                _AffirmationCard(phase: phase),
+                const SizedBox(height: 12),
+              ],
               const _EducationCard(),
               const SizedBox(height: 12),
               _JournalCard(
@@ -5964,7 +5989,9 @@ class _AffirmationArtworkPainter extends CustomPainter {
 
 const _reminderLabels = {
   'period': 'Period',
+  'fertile': 'Fertile window',
   'water': 'Hydration',
+  'sleep': 'Sleep',
   'medication': 'Medication',
   'checkin': 'Daily tracking',
 };
@@ -6030,6 +6057,7 @@ class _RemindersCardState extends ConsumerState<_RemindersCard>
       map['${k}_time'] = times[k];
     }
     await p.setString('luna_reminders', jsonEncode(map));
+    ref.read(reminderSettingsRevisionProvider.notifier).state++;
   }
 
   Future<void> _check() async {
@@ -6074,51 +6102,59 @@ class _RemindersCardState extends ConsumerState<_RemindersCard>
   }
 
   @override
-  Widget build(BuildContext context) => _Card(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Row(
-          children: [
-            Icon(Icons.notifications_active_outlined, color: _plum),
-            SizedBox(width: 8),
-            Text(
-              'Smart reminders',
-              style: TextStyle(color: _ink, fontWeight: FontWeight.w700),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        const Text(
-          'Reminders alert while LunaCycle is open.',
-          style: TextStyle(color: _muted, fontSize: 10),
-        ),
-        for (final key in _reminderLabels.keys)
-          Row(
+  Widget build(BuildContext context) {
+    ref.listen(reminderSettingsRevisionProvider, (previous, next) {
+      if (previous != next) _load();
+    });
+    return _Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
             children: [
-              Expanded(
-                child: Text(
-                  _reminderLabels[key]!,
-                  style: const TextStyle(color: _ink, fontSize: 12),
-                ),
-              ),
-              TextButton(
-                onPressed: () => _edit(key),
-                child: Text(times[key]!, style: const TextStyle(color: _plum)),
-              ),
-              Switch.adaptive(
-                value: enabled[key]!,
-                activeColor: _rose,
-                onChanged: (v) async {
-                  setState(() => enabled[key] = v);
-                  await _store();
-                },
+              Icon(Icons.notifications_active_outlined, color: _plum),
+              SizedBox(width: 8),
+              Text(
+                'Smart reminders',
+                style: TextStyle(color: _ink, fontWeight: FontWeight.w700),
               ),
             ],
           ),
-      ],
-    ),
-  );
+          const SizedBox(height: 4),
+          const Text(
+            'Reminders alert while LunaCycle is open.',
+            style: TextStyle(color: _muted, fontSize: 10),
+          ),
+          for (final key in _reminderLabels.keys)
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _reminderLabels[key]!,
+                    style: const TextStyle(color: _ink, fontSize: 12),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => _edit(key),
+                  child: Text(
+                    times[key]!,
+                    style: const TextStyle(color: _plum),
+                  ),
+                ),
+                Switch.adaptive(
+                  value: enabled[key]!,
+                  activeColor: _rose,
+                  onChanged: (v) async {
+                    setState(() => enabled[key] = v);
+                    await _store();
+                  },
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 void _notice(BuildContext context, String text) {
@@ -6244,41 +6280,4 @@ class _HomeError extends StatelessWidget {
       ),
     );
   }
-}
-
-class _Placeholder extends StatelessWidget {
-  const _Placeholder({required this.title, required this.icon});
-  final String title;
-  final IconData icon;
-  @override
-  Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(28),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          CircleAvatar(
-            radius: 38,
-            backgroundColor: const Color(0xFFEDE7F6),
-            foregroundColor: const Color(0xFF80699B),
-            child: Icon(icon, size: 38),
-          ),
-          const SizedBox(height: 18),
-          Text(
-            title,
-            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-              color: lunaText,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '$title is coming soon. Your LunaCycle tools will appear here.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: lunaText.withValues(alpha: .7)),
-          ),
-        ],
-      ),
-    ),
-  );
 }

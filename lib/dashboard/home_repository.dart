@@ -258,7 +258,10 @@ final homeDataProvider = FutureProvider<HomeData>((ref) async {
             'A saved period start date has an unexpected format. Please contact support.',
       );
     }
-    final rawLength = settings?['average_cycle_length'];
+    final preferredCycleLength = int.tryParse(
+      user.userMetadata?['cycle_length_preference']?.toString() ?? '',
+    );
+    final rawLength = preferredCycleLength ?? settings?['average_cycle_length'];
     if (rawLength != null && rawLength is! num) {
       throw const HomeDataLoadFailure(
         operation: 'cycle_settings.average_cycle_length',
