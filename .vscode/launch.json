@@ -1,0 +1,17 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "LunaCycle",
+      "type": "dart",
+      "request": "launch",
+      "program": "lib/main.dart",
+      "flutterMode": "debug",
+      "deviceId": "edge",
+      "toolArgs": [
+        "--dart-define=SUPABASE_URL=https://aflauqsmjzbtrxvyqzoq.supabase.co",
+        "--dart-define=SUPABASE_PUBLISHABLE_KEY=sb_publishable_HRMd3sEg9dcXgM9cImH_XQ_66dFOsun"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,189 @@
+-- Create or validate the period_logs shape required by the LunaCycle Home queries.
+-- This migration does not copy, delete, or rewrite period data.
+begin;
+
+do $$
+declare
+  relation_oid regclass;
+  user_id_attnum smallint;
+  existing_type text;
+begin
+  relation_oid := to_regclass('public.period_logs');
+
+  if relation_oid is null then
+    if exists (
+      select 1 from information_schema.tables
+      where table_name = 'period_logs' and table_schema <> 'public'
+    ) then
+      raise exception 'A period_logs table exists outside public. Inspect it before creating public.period_logs.';
+    end if;
+
+    create table public.period_logs (
+      user_id uuid not null references auth.users(id) on delete cascade,
+      start_date date not null,
+      end_date date,
+      constraint period_logs_end_not_before_start check (end_date is null or end_date >= start_date)
+    );
+    relation_oid := 'public.period_logs'::regclass;
+  end if;
+
+  select format_type(a.atttypid, a.atttypmod), a.attnum
+  into existing_type, user_id_attnum
+  from pg_attribute a
+  where a.attrelid = relation_oid and a.attname = 'user_id' and not a.attisdropped;
+  if existing_type is distinct from 'uuid' then
+    raise exception 'public.period_logs.user_id must be uuid; found %.', coalesce(existing_type, 'missing column');
+  end if;
+
+  select format_type(a.atttypid, a.atttypmod)
+  into existing_type
+  from pg_attribute a
+  where a.attrelid = relation_oid and a.attname = 'start_date' and not a.attisdropped;
+  if existing_type is distinct from 'date' then
+    raise exception 'public.period_logs.start_date must be date; found %.', coalesce(existing_type, 'missing column');
+  end if;
+
+  select format_type(a.atttypid, a.atttypmod)
+  into existing_type
+  from pg_attribute a
+  where a.attrelid = relation_oid and a.attname = 'end_date' and not a.attisdropped;
+  if existing_type is distinct from 'date' then
+    raise exception 'public.period_logs.end_date must be date; found %.', coalesce(existing_type, 'missing column');
+  end if;
+
+  if exists (select 1 from public.period_logs where user_id is null or start_date is null) then
+    raise exception 'public.period_logs contains a null user_id or start_date. Review existing rows before applying this migration.';
+  end if;
+  if exists (select 1 from public.period_logs where end_date is not null and end_date < start_date) then
+    raise exception 'public.period_logs contains an end_date before start_date. Review existing rows before applying this migration.';
+  end if;
+
+  alter table public.period_logs alter column user_id set not null;
+  alter table public.period_logs alter column start_date set not null;
+
+  if not exists (
+    select 1 from pg_constraint c
+    where c.conrelid = relation_oid and c.contype = 'f'
+      and c.conkey = array[user_id_attnum]::smallint[]
+      and c.confrelid = 'auth.users'::regclass
+  ) then
+    if exists (
+      select 1 from public.period_logs p
+      left join auth.users u on u.id = p.user_id
+      where u.id is null
+    ) then
+      raise exception 'public.period_logs contains user_id values without a matching auth.users row; review them before adding the foreign key.';
+    end if;
+    alter table public.period_logs
+      add constraint period_logs_user_id_auth_fkey
+      foreign key (user_id) references auth.users(id) on delete cascade;
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint c
+    where c.conrelid = relation_oid and c.conname = 'period_logs_end_not_before_start'
+  ) then
+    alter table public.period_logs
+      add constraint period_logs_end_not_before_start
+      check (end_date is null or end_date >= start_date) not valid;
+  end if;
+end $$;
+
+do $$
+declare
+  equivalent_index_exists boolean;
+begin
+  select exists (
+    select 1 from pg_index i
+    where i.indrelid = 'public.period_logs'::regclass
+      and i.indisvalid and i.indpred is null and i.indexprs is null
+      and i.indnkeyatts = 2
+      and (
+        select array_agg(a.attname::text order by k.ordinality)
+        from unnest(i.indkey) with ordinality as k(attnum, ordinality)
+        join pg_attribute a on a.attrelid = i.indrelid and a.attnum = k.attnum
+        where k.ordinality <= i.indnkeyatts
+      ) = array['user_id', 'start_date']::text[]
+  ) into equivalent_index_exists;
+
+  if not equivalent_index_exists then
+    if to_regclass('public.period_logs_user_start_date_idx') is not null then
+      raise exception 'Index name public.period_logs_user_start_date_idx is already used by a different index. Inspect it manually.';
+    end if;
+    execute 'create index period_logs_user_start_date_idx on public.period_logs (user_id, start_date desc)';
+  end if;
+end $$;
+
+alter table public.period_logs enable row level security;
+
+-- Keep existing policies. A restrictive owner guard prevents a legacy permissive
+-- policy from exposing or allowing changes to another user's rows.
+do $$
+declare
+  owner_expression constant text := 'auth.uid()=user_id';
+begin
+  if not exists (
+    select 1 from pg_policies
+    where schemaname = 'public' and tablename = 'period_logs'
+      and permissive = 'PERMISSIVE' and cmd in ('SELECT', 'ALL')
+      and roles @> array['authenticated']::name[]
+      and lower(regexp_replace(replace(replace(coalesce(qual, ''), '(', ''), ')', ''), '[[:space:]";]', '', 'g')) = owner_expression
+  ) then
+    create policy period_logs_home_owner_select on public.period_logs
+      as permissive for select to authenticated using (auth.uid() = user_id);
+  end if;
+
+  if not exists (
+    select 1 from pg_policies
+    where schemaname = 'public' and tablename = 'period_logs'
+      and permissive = 'PERMISSIVE' and cmd in ('INSERT', 'ALL')
+      and roles @> array['authenticated']::name[]
+      and lower(regexp_replace(replace(replace(coalesce(with_check, ''), '(', ''), ')', ''), '[[:space:]";]', '', 'g')) = owner_expression
+  ) then
+    create policy period_logs_home_owner_insert on public.period_logs
+      as permissive for insert to authenticated with check (auth.uid() = user_id);
+  end if;
+
+  if not exists (
+    select 1 from pg_policies
+    where schemaname = 'public' and tablename = 'period_logs'
+      and permissive = 'PERMISSIVE' and cmd in ('UPDATE', 'ALL')
+      and roles @> array['authenticated']::name[]
+      and lower(regexp_replace(replace(replace(coalesce(qual, ''), '(', ''), ')', ''), '[[:space:]";]', '', 'g')) = owner_expression
+      and lower(regexp_replace(replace(replace(coalesce(with_check, ''), '(', ''), ')', ''), '[[:space:]";]', '', 'g')) = owner_expression
+  ) then
+    create policy period_logs_home_owner_update on public.period_logs
+      as permissive for update to authenticated
+      using (auth.uid() = user_id) with check (auth.uid() = user_id);
+  end if;
+
+  if not exists (
+    select 1 from pg_policies
+    where schemaname = 'public' and tablename = 'period_logs'
+      and permissive = 'PERMISSIVE' and cmd in ('DELETE', 'ALL')
+      and roles @> array['authenticated']::name[]
+      and lower(regexp_replace(replace(replace(coalesce(qual, ''), '(', ''), ')', ''), '[[:space:]";]', '', 'g')) = owner_expression
+  ) then
+    create policy period_logs_home_owner_delete on public.period_logs
+      as permissive for delete to authenticated using (auth.uid() = user_id);
+  end if;
+
+  if not exists (
+    select 1 from pg_policies
+    where schemaname = 'public' and tablename = 'period_logs'
+      and permissive = 'RESTRICTIVE' and cmd = 'ALL'
+      and roles @> array['public']::name[]
+      and lower(regexp_replace(replace(replace(coalesce(qual, ''), '(', ''), ')', ''), '[[:space:]";]', '', 'g')) = owner_expression
+      and lower(regexp_replace(replace(replace(coalesce(with_check, ''), '(', ''), ')', ''), '[[:space:]";]', '', 'g')) = owner_expression
+  ) then
+    create policy period_logs_home_owner_guard on public.period_logs
+      as restrictive for all to public
+      using (auth.uid() = user_id) with check (auth.uid() = user_id);
+  end if;
+end $$;
+
+grant select, insert, update, delete on table public.period_logs to authenticated;
+
+notify pgrst, 'reload schema';
+
+commit;
