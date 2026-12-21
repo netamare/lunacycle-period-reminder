@@ -124,3 +124,28 @@ Nest is an MIT-licensed open source project. It can grow thanks to the sponsors 
 ## License
 
 Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+
+## LunaCycle cycle management
+
+### Environment variables
+
+Create `backend/.env` with:
+
+```env
+SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+SUPABASE_ANON_KEY=your_anon_key
+SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
+PORT=3000
+```
+
+### Database setup
+
+Run `backend/sql/create_cycles.sql` in the Supabase SQL editor.
+
+### API documentation
+
+Start the backend and open `http://localhost:3000/api/docs`.
+
+### Authentication
+
+Send `Authorization: Bearer <supabase_access_token>` on all `/api/cycle` requests.
