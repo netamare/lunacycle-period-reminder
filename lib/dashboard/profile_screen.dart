@@ -2,11 +2,13 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../auth/auth_repository.dart';
+import '../routing/app_routes.dart';
 import 'app_preferences.dart';
 import 'home_repository.dart';
 
@@ -321,64 +323,147 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   Future<void> _changePassword() async {
+    final current = TextEditingController();
     final password = TextEditingController();
     final confirm = TextEditingController();
     final formKey = GlobalKey<FormState>();
-    final next = await showDialog<String?>(
+    final result = await showDialog<String?>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Change password'),
-        content: Form(
-          key: formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: password,
-                obscureText: true,
-                decoration: const InputDecoration(labelText: 'New password'),
-                validator: (value) => (value?.length ?? 0) < 8
-                    ? 'Use at least 8 characters.'
-                    : null,
-              ),
-              TextFormField(
-                controller: confirm,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: 'Confirm password',
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        var submitting = false;
+        var showPassword = false;
+        String? errorText;
+        return StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: const Text('Change password'),
+            content: SingleChildScrollView(
+              child: Form(
+                key: formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextFormField(
+                      controller: current,
+                      obscureText: true,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: 'Current password',
+                      ),
+                      validator: (value) => (value ?? '').isEmpty
+                          ? 'Enter your current password.'
+                          : null,
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: password,
+                      obscureText: !showPassword,
+                      textInputAction: TextInputAction.next,
+                      decoration: InputDecoration(
+                        labelText: 'New password',
+                        suffixIcon: IconButton(
+                          tooltip: showPassword
+                              ? 'Hide password'
+                              : 'Show password',
+                          onPressed: () => setDialogState(
+                            () => showPassword = !showPassword,
+                          ),
+                          icon: Icon(
+                            showPassword
+                                ? Icons.visibility_off_outlined
+                                : Icons.visibility_outlined,
+                          ),
+                        ),
+                      ),
+                      validator: (value) {
+                        final text = value ?? '';
+                        if (text.length < 8) {
+                          return 'Use at least 8 characters.';
+                        }
+                        if (text == current.text) {
+                          return 'Choose a password different from the current one.';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: confirm,
+                      obscureText: !showPassword,
+                      decoration: const InputDecoration(
+                        labelText: 'Confirm new password',
+                      ),
+                      validator: (value) => value != password.text
+                          ? 'Passwords do not match.'
+                          : null,
+                    ),
+                    if (errorText != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        errorText!,
+                        style: const TextStyle(
+                          color: Color(0xFFCC6685),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-                validator: (value) =>
-                    value != password.text ? 'Passwords do not match.' : null,
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: submitting
+                    ? null
+                    : () => Navigator.pop(dialogContext),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: submitting
+                    ? null
+                    : () async {
+                        if (!formKey.currentState!.validate()) return;
+                        setDialogState(() {
+                          submitting = true;
+                          errorText = null;
+                        });
+                        try {
+                          await ref
+                              .read(authRepositoryProvider)
+                              .changePassword(current.text, password.text);
+                          if (dialogContext.mounted) {
+                            Navigator.pop(dialogContext, 'Password updated.');
+                          }
+                        } on AuthFailure catch (error) {
+                          setDialogState(() {
+                            submitting = false;
+                            errorText = error.message;
+                          });
+                        } on Object {
+                          setDialogState(() {
+                            submitting = false;
+                            errorText =
+                                'Could not update your password. Please try again.';
+                          });
+                        }
+                      },
+                child: submitting
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Update'),
               ),
             ],
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (formKey.currentState!.validate())
-                Navigator.pop(dialogContext, password.text);
-            },
-            child: const Text('Update'),
-          ),
-        ],
-      ),
+        );
+      },
     );
-    if (next == null) return;
-    try {
-      await Supabase.instance.client.auth.updateUser(
-        UserAttributes(password: next),
-      );
-      _message('Password updated.');
-    } on AuthException catch (error) {
-      _message(error.message);
-    } on Object {
-      _message('Could not update your password. Please try again.');
-    }
+    current.dispose();
+    password.dispose();
+    confirm.dispose();
+    if (result != null) _message(result);
   }
 
   Future<void> _signOut() async {
@@ -413,6 +498,30 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       _message(
         'Account deletion is not available yet. Your data is unchanged.',
       );
+  }
+
+  Map<String, dynamic> _onboardingAnswers() {
+    try {
+      final raw = _user?.userMetadata?['onboarding_answers'];
+      if (raw is Map) return Map<String, dynamic>.from(raw);
+    } on Object {
+      // Fall through to an empty answer set.
+    }
+    return {};
+  }
+
+  String _answerText(Object? value, [String fallback = 'Not answered']) {
+    if (value is List) {
+      final items = value.map((e) => e.toString()).toList();
+      return items.isEmpty ? fallback : items.join(', ');
+    }
+    final text = value?.toString();
+    return text == null || text.isEmpty ? fallback : text;
+  }
+
+  void _openOnboarding() {
+    ref.read(dashboardTabProvider.notifier).state = 4;
+    context.push('${AppRoutes.onboarding}?from=profile');
   }
 
   @override
@@ -572,6 +681,95 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ),
                   ],
                 ),
+              ),
+              const SizedBox(height: 14),
+              _profileSectionTitle(
+                'Onboarding answers',
+                'Personalize your LunaCycle experience',
+                Icons.auto_awesome_outlined,
+              ),
+              const SizedBox(height: 8),
+              Builder(
+                builder: (context) {
+                  final answers = _onboardingAnswers();
+                  final meta = user?.userMetadata;
+                  final completed = meta?['onboarding_completed'] == true;
+                  final skipped = meta?['onboarding_skipped'] == true;
+                  final hasAnswers = answers.isNotEmpty;
+                  return _ProfileCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (!hasAnswers)
+                          const _ProfileHint(
+                            'No onboarding answers saved yet. Complete the short onboarding to personalize your experience.',
+                          )
+                        else ...[
+                          _ProfileValueRow(
+                            icon: Icons.flag_outlined,
+                            title: 'Wellness goals',
+                            value: _answerText(answers['wellness_goals']),
+                          ),
+                          _ProfileValueRow(
+                            icon: Icons.directions_walk_outlined,
+                            title: 'Physical activity',
+                            value: _answerText(answers['activity']),
+                          ),
+                          _ProfileValueRow(
+                            icon: Icons.calendar_month_outlined,
+                            title: 'Last period start',
+                            value: answers['last_period'] != null
+                                ? _answerText(answers['last_period'])
+                                : _answerText(answers['last_period_choice']),
+                          ),
+                          _ProfileValueRow(
+                            icon: Icons.sync_rounded,
+                            title: 'Cycle details',
+                            value:
+                                '${_answerText(answers['cycle_length'], 'Cycle length not set')} · '
+                                '${_answerText(answers['period_duration'], 'duration not set')} · '
+                                '${_answerText(answers['flow'], 'flow not set')}',
+                          ),
+                          _ProfileValueRow(
+                            icon: Icons.healing_outlined,
+                            title: 'Period pain and symptoms',
+                            value:
+                                '${_answerText(answers['period_pain'], 'Pain not set')} · '
+                                '${_answerText(answers['symptoms'], 'no symptoms selected')}',
+                          ),
+                          _ProfileValueRow(
+                            icon: Icons.spa_outlined,
+                            title: 'Lifestyle',
+                            value:
+                                'Water: ${_answerText(answers['water_intake'])} · '
+                                'Stress: ${_answerText(answers['stress_level'])}',
+                          ),
+                          _ProfileValueRow(
+                            icon: Icons.favorite_border,
+                            title: 'Self-care',
+                            value: _answerText(answers['self_care']),
+                          ),
+                          _ProfileValueRow(
+                            icon: Icons.notifications_none,
+                            title: 'Reminders',
+                            value:
+                                '${_answerText(answers['reminders'], 'Not set')} · '
+                                '${_answerText(answers['reminder_time'], 'time not set')} · '
+                                '${_answerText(answers['notification_types'], 'no notifications selected')}',
+                          ),
+                        ],
+                        const SizedBox(height: 6),
+                        _profileAction(
+                          completed && !skipped
+                              ? 'Update onboarding answers'
+                              : 'Complete onboarding',
+                          Icons.auto_awesome_outlined,
+                          _openOnboarding,
+                        ),
+                      ],
+                    ),
+                  );
+                },
               ),
               const SizedBox(height: 14),
               _profileSectionTitle(
@@ -907,6 +1105,33 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   ],
                 ),
               ),
+              const SizedBox(height: 26),
+              const Center(
+                child: Column(
+                  children: [
+                    Text(
+                      'Made with love by Netsanet & Menberemariam 💗',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: _profileMuted,
+                        letterSpacing: .2,
+                      ),
+                    ),
+                    SizedBox(height: 4),
+                    Text(
+                      '© 2026 LunaCycle',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: _profileMuted,
+                        letterSpacing: .3,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),
@@ -1154,10 +1379,7 @@ class _ProfileCard extends StatelessWidget {
         ),
       ],
     ),
-    child: Material(
-      color: Colors.transparent,
-      child: child,
-    ),
+    child: Material(color: Colors.transparent, child: child),
   );
 }
 

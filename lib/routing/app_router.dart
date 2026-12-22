@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../auth/auth_repository.dart';
 import '../auth/auth_screens.dart';
 import '../dashboard/dashboard_screen.dart';
+import '../auth/onboarding_screen.dart';
 import 'app_routes.dart';
 
 final appRouterProvider = Provider<GoRouter>((ref) {
@@ -35,13 +39,27 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const ForgotPasswordScreen(),
       ),
       GoRoute(
+        path: AppRoutes.resetPassword,
+        name: 'reset-password',
+        builder: (context, state) => const ResetPasswordScreen(),
+      ),
+      GoRoute(
         path: AppRoutes.dashboard,
         name: 'dashboard',
         builder: (context, state) => const DashboardScreen(),
       ),
+      GoRoute(
+        path: AppRoutes.onboarding,
+        name: 'onboarding',
+        builder: (context, state) => OnboardingScreen(
+          fromProfile: state.uri.queryParameters['from'] == 'profile',
+        ),
+      ),
     ],
     redirect: (context, state) {
       final location = state.matchedLocation;
+      final fromProfile = state.uri.queryParameters['from'] == 'profile';
+      if (location == AppRoutes.resetPassword) return null;
       final auth = ref.read(authStateProvider);
       final repository = ref.read(authRepositoryProvider);
       final signedIn =
@@ -52,16 +70,58 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         AppRoutes.register,
         AppRoutes.forgotPassword,
       }.contains(location);
+      // Onboarding is optional and offered only to newly registered accounts.
+      // Existing accounts without this flag go straight to the dashboard.
+      final onboardingPending =
+          repository.currentUser != null &&
+          (() {
+            try {
+              return Supabase
+                      .instance
+                      .client
+                      .auth
+                      .currentUser
+                      ?.userMetadata?['onboarding_completed'] ==
+                  false;
+            } on Object {
+              return false;
+            }
+          })();
 
       if (location == AppRoutes.dashboard && !signedIn) {
         return AppRoutes.login;
       }
+      if (location == AppRoutes.onboarding && !signedIn) {
+        return AppRoutes.login;
+      }
       if (signedIn && isPublicAuthRoute) return AppRoutes.dashboard;
+      if (signedIn && onboardingPending && location != AppRoutes.onboarding) {
+        return AppRoutes.onboarding;
+      }
+      if (signedIn &&
+          !onboardingPending &&
+          location == AppRoutes.onboarding &&
+          !fromProfile) {
+        return AppRoutes.dashboard;
+      }
       return null;
     },
   );
 
+  StreamSubscription<AuthState>? recoverySubscription;
+  try {
+    recoverySubscription = Supabase.instance.client.auth.onAuthStateChange
+        .listen((data) {
+          if (data.event == AuthChangeEvent.passwordRecovery) {
+            router.go(AppRoutes.resetPassword);
+          }
+        });
+  } on Object {
+    recoverySubscription = null;
+  }
+
   ref.onDispose(() {
+    recoverySubscription?.cancel();
     router.dispose();
     refresh.dispose();
   });

@@ -22,6 +22,8 @@ abstract interface class AuthRepository {
   Future<bool> signInWithGoogle();
   Future<AuthUser> register(String email, String password, String fullName);
   Future<void> sendPasswordReset(String email);
+  Future<void> changePassword(String currentPassword, String newPassword);
+  Future<void> updatePassword(String newPassword);
   Future<void> signOut();
 }
 
@@ -138,7 +140,10 @@ class SupabaseAuthRepository implements AuthRepository {
       final result = await _supabase.auth.signUp(
         email: email.trim(),
         password: password,
-        data: {'full_name': fullName.trim()},
+        data: {
+          'full_name': fullName.trim(),
+          'onboarding_completed': false,
+        },
         emailRedirectTo: authRedirectUrl.isEmpty ? null : authRedirectUrl,
       );
       final user = result.user;
@@ -171,6 +176,53 @@ class SupabaseAuthRepository implements AuthRepository {
     } on Object {
       throw const AuthFailure(
         'Could not send a recovery email. Check your connection and try again.',
+      );
+    }
+  }
+
+  @override
+  Future<void> changePassword(
+    String currentPassword,
+    String newPassword,
+  ) async {
+    final email = _supabase.auth.currentUser?.email;
+    if (email == null) {
+      throw const AuthFailure('Sign in again to change your password.');
+    }
+    try {
+      await _supabase.auth.signInWithPassword(
+        email: email,
+        password: currentPassword,
+      );
+    } on AuthException catch (e) {
+      final text = e.message.toLowerCase();
+      if (text.contains('invalid login credentials') ||
+          text.contains('invalid_credentials')) {
+        throw const AuthFailure('Current password is incorrect.');
+      }
+      throw AuthFailure(_message(e));
+    } on Object {
+      throw const AuthFailure(
+        'Could not verify your current password. Check your connection and try again.',
+      );
+    }
+    await updatePassword(newPassword);
+  }
+
+  @override
+  Future<void> updatePassword(String newPassword) async {
+    if (_supabase.auth.currentUser == null) {
+      throw const AuthFailure(
+        'Your reset session has expired. Request a new reset link.',
+      );
+    }
+    try {
+      await _supabase.auth.updateUser(UserAttributes(password: newPassword));
+    } on AuthException catch (e) {
+      throw AuthFailure(_message(e));
+    } on Object {
+      throw const AuthFailure(
+        'Could not update your password. Check your connection and try again.',
       );
     }
   }

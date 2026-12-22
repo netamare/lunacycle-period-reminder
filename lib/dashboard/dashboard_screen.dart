@@ -47,7 +47,6 @@ class DashboardScreen extends ConsumerStatefulWidget {
 }
 
 class _DashboardScreenState extends ConsumerState<DashboardScreen> {
-  int _selectedIndex = 0;
   static const _tabs = <(String, IconData)>[
     ('Home', Icons.home_rounded),
     ('Calendar', Icons.calendar_month_rounded),
@@ -84,7 +83,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       ],
     ),
     body: IndexedStack(
-      index: _selectedIndex,
+      index: ref.watch(dashboardTabProvider),
       children: [
         const _HomeBody(),
         const _CalendarBody(),
@@ -94,8 +93,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       ],
     ),
     bottomNavigationBar: NavigationBar(
-      selectedIndex: _selectedIndex,
-      onDestinationSelected: (index) => setState(() => _selectedIndex = index),
+      selectedIndex: ref.watch(dashboardTabProvider),
+      onDestinationSelected: (index) =>
+          ref.read(dashboardTabProvider.notifier).state = index,
       backgroundColor: Theme.of(context).colorScheme.surface,
       indicatorColor: const Color(0xFFF3EAF7),
       destinations: [
@@ -115,10 +115,14 @@ class _HomeBody extends ConsumerWidget {
     String name = auth?.email?.split('@').first ?? 'there';
     try {
       final metadata = Supabase.instance.client.auth.currentUser?.userMetadata;
-      name = (metadata?['full_name'] ?? metadata?['name'] ?? name)
-          .toString()
-          .split(' ')
-          .first;
+      name =
+          (metadata?['preferred_name'] ??
+                  metadata?['full_name'] ??
+                  metadata?['name'] ??
+                  name)
+              .toString()
+              .split(' ')
+              .first;
     } on Object {
       /* Auth-only fallback for unconfigured Supabase. */
     }
@@ -3909,10 +3913,7 @@ class _Card extends StatelessWidget {
         ),
       ],
     ),
-    child: Material(
-      color: Colors.transparent,
-      child: child,
-    ),
+    child: Material(color: Colors.transparent, child: child),
   );
 }
 

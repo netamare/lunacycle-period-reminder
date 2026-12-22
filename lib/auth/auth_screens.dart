@@ -453,28 +453,56 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             ),
           ),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              SizedBox(
-                width: 38,
-                child: Checkbox(
-                  value: _remember,
-                  activeColor: lunaPrimary,
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  onChanged: (value) =>
-                      setState(() => _remember = value ?? false),
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => setState(() => _remember = !_remember),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 34,
+                        child: Checkbox(
+                          value: _remember,
+                          activeColor: lunaPrimary,
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          onChanged: (value) =>
+                              setState(() => _remember = value ?? false),
+                        ),
+                      ),
+                      Flexible(
+                        child: Text(
+                          'Remember me',
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: lunaText,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              const Expanded(
-                child: Text(
-                  'Remember me',
-                  style: TextStyle(color: lunaText, fontSize: 13),
-                ),
-              ),
-              const Spacer(),
+              const SizedBox(width: 8),
               TextButton(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
                 onPressed: () => _push(context, AppRoutes.forgotPassword),
-                child: const Text('Forgot password?'),
+                child: const Text(
+                  'Forgot password?',
+                  maxLines: 1,
+                  softWrap: false,
+                ),
               ),
             ],
           ),
@@ -940,6 +968,155 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
         ),
       ],
     ),
+  );
+}
+
+class ResetPasswordScreen extends ConsumerStatefulWidget {
+  const ResetPasswordScreen({super.key});
+  @override
+  ConsumerState<ResetPasswordScreen> createState() =>
+      _ResetPasswordScreenState();
+}
+
+class _ResetPasswordScreenState extends ConsumerState<ResetPasswordScreen> {
+  final _form = GlobalKey<FormState>();
+  final _password = TextEditingController();
+  final _confirm = TextEditingController();
+  bool _showPassword = false;
+  bool _loading = false;
+  bool _done = false;
+
+  @override
+  void dispose() {
+    _password.dispose();
+    _confirm.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_form.currentState!.validate()) return;
+    setState(() => _loading = true);
+    try {
+      await ref.read(authRepositoryProvider).updatePassword(_password.text);
+      if (mounted) setState(() => _done = true);
+    } on AuthFailure catch (error) {
+      if (mounted) _feedback(error.message);
+    } on Object {
+      if (mounted) {
+        _feedback('Could not update your password. Please try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _continue() async {
+    try {
+      await ref.read(authRepositoryProvider).signOut();
+    } on Object {
+      // The password is already updated, so continue to the login page.
+    }
+    if (mounted) context.go(AppRoutes.login);
+  }
+
+  void _feedback(String message) => ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(message),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: lunaText,
+      ),
+    );
+
+  @override
+  Widget build(BuildContext context) => AuthScaffold(
+    title: _done ? 'Password updated' : 'Choose a new password',
+    subtitle: _done
+        ? 'You can now log in with your new password.'
+        : 'Your reset link opened a secure session. Set a new password to continue.',
+    child: _done
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(17),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF4ECF8),
+                  borderRadius: BorderRadius.circular(17),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(
+                      Icons.check_circle_outline_rounded,
+                      color: Color(0xFF7FA58A),
+                    ),
+                    SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'Your password was changed successfully.',
+                        style: TextStyle(color: lunaText, fontSize: 13),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+              LunaButton(
+                label: 'Continue to log in',
+                icon: Icons.arrow_forward_rounded,
+                onPressed: _continue,
+              ),
+            ],
+          )
+        : Form(
+            key: _form,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                LunaTextField(
+                  controller: _password,
+                  label: 'New password',
+                  icon: Icons.lock_outline_rounded,
+                  validator: _passwordError,
+                  obscureText: !_showPassword,
+                  textInputAction: TextInputAction.next,
+                  suffix: IconButton(
+                    tooltip: _showPassword
+                        ? 'Hide password'
+                        : 'Show password',
+                    onPressed: () =>
+                        setState(() => _showPassword = !_showPassword),
+                    icon: Icon(
+                      _showPassword
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                _PasswordStrength(password: _password.text),
+                const SizedBox(height: 12),
+                LunaTextField(
+                  controller: _confirm,
+                  label: 'Confirm password',
+                  icon: Icons.lock_reset_rounded,
+                  obscureText: true,
+                  textInputAction: TextInputAction.done,
+                  validator: (value) => value != _password.text
+                      ? 'Passwords do not match'
+                      : null,
+                ),
+                const SizedBox(height: 18),
+                LunaButton(
+                  label: 'Update password',
+                  icon: Icons.arrow_forward_rounded,
+                  loading: _loading,
+                  onPressed: _submit,
+                ),
+              ],
+            ),
+          ),
   );
 }
 

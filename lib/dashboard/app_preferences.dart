@@ -170,3 +170,6 @@ const lunaReminderLabels = <String, String>{
 };
 
 final reminderSettingsRevisionProvider = StateProvider<int>((ref) => 0);
+
+/// Selected bottom-navigation tab for the dashboard shell.
+final dashboardTabProvider = StateProvider<int>((ref) => 0);
