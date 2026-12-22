@@ -6,6 +6,7 @@ import { AppService } from './app.service';
 import { AiModule } from './ai/ai.module';
 import { CycleModule } from './cycle/cycle.module';
 import { SupabaseModule } from './supabase/supabase.module';
+import { SymptomsModule } from './symptoms/symptoms.module';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -23,6 +24,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     SupabaseModule,
     AiModule,
     CycleModule,
+    SymptomsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
