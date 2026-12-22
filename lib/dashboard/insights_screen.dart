@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'home_repository.dart';
+import 'backend_insights_section.dart';
 
 const _rose = Color(0xFFCE789D);
 const _plum = Color(0xFF755B88);
@@ -197,6 +198,8 @@ class _InsightsContent extends StatelessWidget {
                 cycleLengths: cycleLengths,
                 periodLengths: periodLengths,
               ),
+              const SizedBox(height: 16),
+              const BackendInsightsSection(),
               const SizedBox(height: 16),
               _RangeSelector(days: days, onChanged: onDaysChanged),
               const SizedBox(height: 13),

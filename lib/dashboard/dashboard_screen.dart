@@ -14,6 +14,7 @@ import '../auth/auth_repository.dart';
 import '../routing/app_routes.dart';
 import 'insights_screen.dart';
 import 'home_repository.dart';
+import 'backend_logging.dart';
 import 'profile_screen.dart';
 import 'app_preferences.dart';
 
@@ -551,6 +552,8 @@ class _TrackingFormState extends ConsumerState<_TrackingForm> {
               ),
               const SizedBox(height: 10),
               _PreviousDiaryEntries(entries: previous, data: widget.data),
+              const SizedBox(height: 12),
+              const BackendLoggingCard(),
               const SizedBox(height: 15),
               _TrackingSaveButton(
                 saving: saving,
