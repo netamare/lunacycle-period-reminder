@@ -251,10 +251,69 @@ class CalendarCycleWidget extends ConsumerWidget {
   }
 
   Future<void> _logPeriod(BuildContext context, WidgetRef ref) async {
-    DateTime? start = DateTime.now();
-    DateTime? end;
+    // Pre-fill with the most recent saved period (if any) so the user edits
+    // the previous dates instead of always starting from today.
+    final existingPeriod = data.periods.isNotEmpty ? data.periods.first : null;
+    DateTime? start = existingPeriod == null
+        ? null
+        : DateTime.tryParse(existingPeriod['start_date']?.toString() ?? '');
+    DateTime? end = existingPeriod == null
+        ? null
+        : DateTime.tryParse(existingPeriod['end_date']?.toString() ?? '');
+    final originalStart = existingPeriod?['start_date']?.toString();
+    final existingSupabaseId = existingPeriod?['id']?.toString();
+
+    // Find the matching backend cycle id (if any) for updating.
+    String? existingCycleId;
+    try {
+      final history = ref.read(cycleHistoryProvider((page: 1, limit: 50)));
+      final cached = history.asData?.value;
+      final items = cached == null ? null : cached['data'];
+      if (items is List) {
+        for (final row in items) {
+          if (row is! Map<String, dynamic>) continue;
+          final rowStart = (row['startDate'] ?? row['start_date'])?.toString();
+          if (originalStart != null && rowStart == originalStart) {
+            existingCycleId = row['id']?.toString();
+            break;
+          }
+        }
+        if (existingCycleId == null && items.isNotEmpty) {
+          final first = items.first;
+          if (first is Map<String, dynamic>) {
+            existingCycleId = first['id']?.toString();
+          }
+        }
+      }
+    } catch (_) {
+      // Backend history unavailable; fall back to creating a new cycle.
+    }
+
     String flow = 'medium';
+    int cycleLength = data.cycleLength ?? 28;
+    final cycleLengthController =
+        TextEditingController(text: cycleLength.toString());
+    List<int> painLevels = [0];
+    String? mood;
+    int periodDayCount() {
+      if (start == null) return 1;
+      if (end == null) return 1;
+      final days = end!.difference(start!).inDays + 1;
+      return days.clamp(1, 14);
+    }
+    void syncPainLevels() {
+      final days = periodDayCount();
+      if (painLevels.length != days) {
+        final next = List<int>.filled(days, 0);
+        for (var i = 0; i < painLevels.length && i < days; i++) {
+          next[i] = painLevels[i];
+        }
+        painLevels = next;
+      }
+    }
     final notesController = TextEditingController();
+    syncPainLevels();
+    final rootContext = context;
     await showDialog<void>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -263,6 +322,7 @@ class CalendarCycleWidget extends ConsumerWidget {
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 ListTile(
                   title: Text(start == null
@@ -276,7 +336,12 @@ class CalendarCycleWidget extends ConsumerWidget {
                       firstDate: DateTime(2000),
                       lastDate: DateTime(2100),
                     );
-                    if (picked != null) setState(() => start = picked);
+                    if (picked != null) {
+                      setState(() {
+                        start = picked;
+                        syncPainLevels();
+                      });
+                    }
                   },
                 ),
                 ListTile(
@@ -291,7 +356,12 @@ class CalendarCycleWidget extends ConsumerWidget {
                       firstDate: DateTime(2000),
                       lastDate: DateTime(2100),
                     );
-                    if (picked != null) setState(() => end = picked);
+                    if (picked != null) {
+                      setState(() {
+                        end = picked;
+                        syncPainLevels();
+                      });
+                    }
                   },
                 ),
                 DropdownButtonFormField<String>(
@@ -305,9 +375,96 @@ class CalendarCycleWidget extends ConsumerWidget {
                   onChanged: (v) => setState(() => flow = v ?? 'medium'),
                   decoration: const InputDecoration(labelText: 'Flow'),
                 ),
+                const SizedBox(height: 12),
+                Text(
+                  'Usual cycle length (days)',
+                  style: TextStyle(
+                      color: _muted, fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [21, 23, 25, 26, 28, 30, 32, 35].map((value) {
+                    final selected = cycleLength == value;
+                    return ChoiceChip(
+                      label: Text('$value'),
+                      selected: selected,
+                      onSelected: (_) => setState(() {
+                        cycleLength = value;
+                        cycleLengthController.text = value.toString();
+                      }),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: cycleLengthController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Or enter a custom number of days',
+                    hintText: 'e.g. 28',
+                  ),
+                  onChanged: (v) {
+                    final parsed = int.tryParse(v.trim());
+                    if (parsed != null && parsed >= 18 && parsed <= 45) {
+                      setState(() => cycleLength = parsed);
+                    }
+                  },
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Pain level for each period day',
+                  style: TextStyle(
+                      color: _muted, fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 4),
+                ...List.generate(periodDayCount(), (i) {
+                  final dayDate = start?.add(Duration(days: i));
+                  final dayLabel = dayDate == null
+                      ? 'Day ${i + 1}'
+                      : 'Day ${i + 1} (${DateFormat('MMM d').format(dayDate)})';
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '$dayLabel: ${painLevels[i]} / 10',
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        value: painLevels[i].toDouble(),
+                        min: 0,
+                        max: 10,
+                        divisions: 10,
+                        label: '${painLevels[i]}',
+                        onChanged: (v) => setState(() => painLevels[i] = v.round()),
+                      ),
+                    ],
+                  );
+                }),
+                DropdownButtonFormField<String>(
+                  initialValue: mood,
+                  items: const [
+                    DropdownMenuItem(value: null, child: Text('Mood (optional)')),
+                    DropdownMenuItem(value: 'low', child: Text('Low')),
+                    DropdownMenuItem(value: 'okay', child: Text('Okay')),
+                    DropdownMenuItem(value: 'good', child: Text('Good')),
+                    DropdownMenuItem(value: 'great', child: Text('Great')),
+                  ],
+                  onChanged: (v) => setState(() => mood = v),
+                  decoration: const InputDecoration(labelText: 'Mood during period'),
+                ),
+                const SizedBox(height: 8),
                 TextField(
                   controller: notesController,
-                  decoration: const InputDecoration(labelText: 'Notes (optional)'),
+                  decoration: const InputDecoration(
+                      labelText: 'Notes (optional)'),
                   maxLines: 2,
                 ),
               ],
@@ -328,46 +485,134 @@ class CalendarCycleWidget extends ConsumerWidget {
                     supabaseError = 'You are not signed in. Please sign in and try again.';
                   } else {
                     try {
-                      await client.from('period_logs').insert({
-                        'user_id': user.id,
+                      final payload = <String, dynamic>{
                         'start_date':
                             DateFormat('yyyy-MM-dd').format(start!),
-                        if (end != null)
-                          'end_date': DateFormat('yyyy-MM-dd').format(end!),
-                      });
+                        'end_date': end == null
+                            ? null
+                            : DateFormat('yyyy-MM-dd').format(end!),
+                      };
+                      if (existingSupabaseId != null) {
+                        await client
+                            .from('period_logs')
+                            .update(payload)
+                            .eq('id', existingSupabaseId)
+                            .eq('user_id', user.id);
+                      } else {
+                        await client.from('period_logs').insert({
+                          'user_id': user.id,
+                          ...payload,
+                        });
+                      }
+                      // Save usual cycle length to user metadata.
+                      await client.auth.updateUser(
+                        UserAttributes(
+                          data: {'cycle_length_preference': cycleLength},
+                        ),
+                      );
                     } catch (e) {
                       supabaseError = e.toString();
                     }
                   }
+                  // Build combined notes for backend AI context.
+                  final noteParts = <String>[];
+                  if (notesController.text.trim().isNotEmpty) {
+                    noteParts.add(notesController.text.trim());
+                  }
+                  noteParts.add('Usual cycle: $cycleLength days');
+                  final painSummary = painLevels
+                      .asMap()
+                      .entries
+                      .where((e) => e.value > 0)
+                      .map((e) => 'Day ${e.key + 1}: ${e.value}/10')
+                      .join(', ');
+                  if (painSummary.isNotEmpty) {
+                    noteParts.add('Period pain: $painSummary');
+                  }
+                  if (mood != null) {
+                    noteParts.add('Mood: $mood');
+                  }
+                  final combinedNotes = noteParts.join('. ');
                   // Save to backend if available.
                   String? backendError;
                   bool backendOk = false;
                   try {
-                    await ref.read(backendApiProvider).createCycle({
-                      'startDate': DateFormat('yyyy-MM-dd').format(start!),
-                      if (end != null)
-                        'endDate': DateFormat('yyyy-MM-dd').format(end!),
-                      'flow': flow,
-                      if (notesController.text.trim().isNotEmpty)
-                        'notes': notesController.text.trim(),
-                    });
+                    if (existingCycleId != null) {
+                      await ref.read(backendApiProvider).updateCycle(
+                        existingCycleId,
+                        {
+                          'startDate': DateFormat('yyyy-MM-dd').format(start!),
+                          if (end != null)
+                            'endDate': DateFormat('yyyy-MM-dd').format(end!),
+                          'flow': flow,
+                          'notes': combinedNotes,
+                        },
+                      );
+                    } else {
+                      await ref.read(backendApiProvider).createCycle({
+                        'startDate': DateFormat('yyyy-MM-dd').format(start!),
+                        if (end != null)
+                          'endDate': DateFormat('yyyy-MM-dd').format(end!),
+                        'flow': flow,
+                        'notes': combinedNotes,
+                      });
+                    }
                     backendOk = true;
+                    // Save per-day period pain as symptoms for AI insights.
+                    for (var i = 0; i < painLevels.length; i++) {
+                      final sev = painLevels[i];
+                      if (sev <= 0) continue;
+                      final dayDate = start!.add(Duration(days: i));
+                      try {
+                        await ref.read(backendApiProvider).createSymptom({
+                          'name': 'Period pain',
+                          'severity': sev,
+                          'symptomDate':
+                              DateFormat('yyyy-MM-dd').format(dayDate),
+                          'notes': 'Logged with period (day ${i + 1})',
+                        });
+                      } catch (_) {
+                        // Symptom save is best-effort; do not block period save.
+                      }
+                    }
                   } catch (e) {
                     backendError = e.toString();
                   }
+                  // Close the dialog first so the UI stays on the Calendar tab.
+                  if (context.mounted) Navigator.pop(context);
+                  // Force an immediate refetch so 'Cycle at a glance' updates now.
                   ref.invalidate(homeDataProvider);
                   ref.invalidate(calendarMonthLogsProvider(month));
                   ref.invalidate(cycleCurrentProvider);
                   ref.invalidate(cyclePredictionsProvider);
                   ref.invalidate(cycleHistoryProvider);
-                  if (context.mounted) {
-                    Navigator.pop(context);
-                    if (supabaseError == null || backendOk) {
-                      ScaffoldMessenger.of(context).showSnackBar(
+                  try {
+                    await ref.read(homeDataProvider.future);
+                  } catch (_) {}
+                  // Show result on the still-mounted Calendar screen.
+                  if (rootContext.mounted) {
+                    if (supabaseError == null && backendOk) {
+                      ScaffoldMessenger.of(rootContext).showSnackBar(
                         const SnackBar(content: Text('Period record saved.')),
                       );
+                    } else if (supabaseError == null && !backendOk) {
+                      ScaffoldMessenger.of(rootContext).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Period saved to daily log, but cycle sync failed: ${backendError ?? 'unknown'}',
+                          ),
+                        ),
+                      );
+                    } else if (supabaseError != null && backendOk) {
+                      ScaffoldMessenger.of(rootContext).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Saved to cycle history, but daily log sync failed: $supabaseError',
+                          ),
+                        ),
+                      );
                     } else {
-                      ScaffoldMessenger.of(context).showSnackBar(
+                      ScaffoldMessenger.of(rootContext).showSnackBar(
                         SnackBar(
                           content: Text(
                             'Could not save period: $supabaseError'
@@ -378,8 +623,8 @@ class CalendarCycleWidget extends ConsumerWidget {
                     }
                   }
                 } catch (e) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
+                  if (rootContext.mounted) {
+                    ScaffoldMessenger.of(rootContext).showSnackBar(
                       SnackBar(content: Text('Could not save period: $e')),
                     );
                   }
@@ -392,6 +637,7 @@ class CalendarCycleWidget extends ConsumerWidget {
       ),
     );
     notesController.dispose();
+    cycleLengthController.dispose();
   }
 
   Set<String> _periodDayKeys(
