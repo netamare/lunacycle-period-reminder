@@ -14,6 +14,8 @@ import '../auth/auth_repository.dart';
 import '../routing/app_routes.dart';
 import 'insights_screen.dart';
 import 'home_repository.dart';
+import 'backend_logging.dart';
+import 'calendar_cycle_widget.dart';
 import 'profile_screen.dart';
 import 'app_preferences.dart';
 
@@ -551,6 +553,8 @@ class _TrackingFormState extends ConsumerState<_TrackingForm> {
               ),
               const SizedBox(height: 10),
               _PreviousDiaryEntries(entries: previous, data: widget.data),
+              const SizedBox(height: 12),
+              const BackendLoggingCard(),
               const SizedBox(height: 15),
               _TrackingSaveButton(
                 saving: saving,
@@ -1813,6 +1817,8 @@ class _CalendarMonthView extends ConsumerWidget {
                     onNext: onNext,
                     onSelect: onSelect,
                   ),
+                  const SizedBox(height: 13),
+                  CalendarCycleWidget(data: data, month: month),
                   const SizedBox(height: 13),
                   AnimatedSwitcher(
                     duration: const Duration(milliseconds: 260),
@@ -3903,7 +3909,10 @@ class _Card extends StatelessWidget {
         ),
       ],
     ),
-    child: child,
+    child: Material(
+      color: Colors.transparent,
+      child: child,
+    ),
   );
 }
 
