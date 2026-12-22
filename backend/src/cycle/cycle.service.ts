@@ -1,6 +1,8 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
+  HttpStatus,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -66,7 +68,14 @@ export class CycleService {
     if (code === '23P01' || code === '23505') {
       throw new ConflictException('Period record overlaps an existing record');
     }
-    throw error;
+    const message =
+      typeof error === 'object' && error !== null && 'message' in error
+        ? String((error as { message?: unknown }).message)
+        : 'Database request failed';
+    throw new HttpException(
+      code ? `${message} (code: ${code})` : message,
+      HttpStatus.INTERNAL_SERVER_ERROR,
+    );
   }
 
   async create(userId: string, dto: CreateCycleDto): Promise<CycleRecord> {

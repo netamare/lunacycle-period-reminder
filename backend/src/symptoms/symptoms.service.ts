@@ -1,4 +1,6 @@
 import {
+  HttpException,
+  HttpStatus,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -26,7 +28,18 @@ export class SymptomsService {
   }
 
   private handleDatabaseError(error: unknown): never {
-    throw error;
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? (error as { code?: string }).code
+        : undefined;
+    const message =
+      typeof error === 'object' && error !== null && 'message' in error
+        ? String((error as { message?: unknown }).message)
+        : 'Database request failed';
+    throw new HttpException(
+      code ? `${message} (code: ${code})` : message,
+      HttpStatus.INTERNAL_SERVER_ERROR,
+    );
   }
 
   async create(userId: string, dto: CreateSymptomDto): Promise<SymptomRecord> {
