@@ -1,12 +1,19 @@
 # Supabase authentication setup
 
-LunaCycle uses Supabase Auth for email and password accounts. Provide the project URL and **publishable** key at build time:
+LunaCycle uses Supabase Auth for email and password accounts. Supabase settings live in a local `.env` file in the project root:
 
 ```text
-flutter run --dart-define=SUPABASE_URL=https://YOUR_PROJECT.supabase.co --dart-define=SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
 ```
 
-Use the same defines for release builds. The publishable key is intended for client apps; never put a secret or service-role key in the app.
+Copy `.env.example` to `.env` and fill in your values. `.env` is ignored by Git, so credentials are not committed. Then run the app normally:
+
+```text
+flutter run -d 09956373A9000103
+```
+
+`--dart-define=SUPABASE_URL=... --dart-define=SUPABASE_PUBLISHABLE_KEY=...` is still supported as a fallback when no `.env` file is present. The publishable key is intended for client apps; never put a secret or service-role key in the app.
 
 Android's callback is `com.example.lunacycle://auth-callback`, matching `applicationId` in `android/app/build.gradle.kts` and the `VIEW` intent filter in `AndroidManifest.xml`. The app uses this as the default `SUPABASE_AUTH_REDIRECT_URL` for email verification, password recovery, and Google OAuth. Add this exact URL to **Authentication → URL Configuration → Redirect URLs**. It can be overridden at build time with `--dart-define=SUPABASE_AUTH_REDIRECT_URL=...` only if the platform deep-link registration is changed to match.
 

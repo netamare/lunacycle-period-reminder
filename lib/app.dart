@@ -2,6 +2,7 @@ import 'package:device_preview/device_preview.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'config/device_preview_config.dart';
 import 'dashboard/dashboard_screen.dart';
 import 'dashboard/app_preferences.dart';
 import 'routing/app_router.dart';
@@ -22,16 +23,22 @@ class LunaCycleApp extends ConsumerWidget {
     return MaterialApp.router(
       title: 'LunaCycle',
       debugShowCheckedModeBanner: false,
-      locale: DevicePreview.locale(context),
-      builder: (context, child) => TickerMode(
-        enabled: !appearance.reduceMotion,
-        child: MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(textScaler: TextScaler.linear(appearance.textScale)),
-          child: DevicePreview.appBuilder(context, child),
-        ),
-      ),
+      locale: kEnableDevicePreview ? DevicePreview.locale(context) : null,
+      builder: (context, child) {
+        final body = TickerMode(
+          enabled: !appearance.reduceMotion,
+          child: MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(appearance.textScale)),
+            child: child ?? const SizedBox.shrink(),
+          ),
+        );
+        // Use the real device dimensions unless preview is explicitly enabled.
+        return kEnableDevicePreview
+            ? DevicePreview.appBuilder(context, body)
+            : body;
+      },
       routerConfig: ref.watch(appRouterProvider),
       theme: theme,
       darkTheme: darkTheme,

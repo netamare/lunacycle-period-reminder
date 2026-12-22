@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../config/supabase_config.dart';
+
 class AuthUser {
   const AuthUser({required this.id, this.email, this.emailVerified = false});
   final String id;
@@ -37,27 +39,15 @@ final authStateProvider = StreamProvider<AuthUser?>(
 class SupabaseAuthRepository implements AuthRepository {
   SupabaseAuthRepository({SupabaseClient? client}) : _client = client;
   SupabaseClient? _client;
-  static const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
-  static const publishableKey = String.fromEnvironment(
-    'SUPABASE_PUBLISHABLE_KEY',
-  );
-  static const authRedirectUrl = String.fromEnvironment(
-    'SUPABASE_AUTH_REDIRECT_URL',
-    defaultValue: 'com.example.lunacycle://auth-callback',
-  );
+  static String get authRedirectUrl => SupabaseConfig.redirectUrl;
 
   SupabaseClient get _supabase {
     if (_client != null) return _client!;
-    if (supabaseUrl.isEmpty || publishableKey.isEmpty) {
-      throw const AuthFailure(
-        'Supabase is not configured. Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY using --dart-define.',
-      );
-    }
     try {
       return _client = Supabase.instance.client;
     } on Object {
       throw const AuthFailure(
-        'Supabase is not initialized. Restart the app with its build-time configuration.',
+        'Supabase is not initialized. Check your .env configuration and restart the app.',
       );
     }
   }

@@ -1,9 +1,13 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -25,6 +29,9 @@ class ProfileScreen extends ConsumerStatefulWidget {
 }
 
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+  static const _avatarPrefPrefix = 'luna_profile_picture_path';
+  final ImagePicker _imagePicker = ImagePicker();
+  String? _avatarPath;
   bool _saving = false;
   final Map<String, bool> _reminders = {
     for (final key in lunaReminderLabels.keys) key: false,
@@ -40,6 +47,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   void initState() {
     super.initState();
     _loadLocalSettings();
+    _loadProfilePicture();
+    _recoverLostPicture();
   }
 
   Future<void> _loadLocalSettings() async {
@@ -74,6 +83,152 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
   }
 
+  String get _avatarPrefKey {
+    final id = _user?.id;
+    return id == null || id.isEmpty
+        ? '${_avatarPrefPrefix}_local'
+        : '${_avatarPrefPrefix}_$id';
+  }
+
+  Future<void> _loadProfilePicture() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_avatarPrefKey);
+      if (saved == null || saved.isEmpty) {
+        if (mounted) setState(() => _avatarPath = null);
+        return;
+      }
+      if (!await File(saved).exists()) {
+        await prefs.remove(_avatarPrefKey);
+        if (mounted) setState(() => _avatarPath = null);
+        return;
+      }
+      if (mounted) setState(() => _avatarPath = saved);
+    } on Object {
+      // Keep the default avatar when local settings cannot be read.
+    }
+  }
+
+  Future<void> _recoverLostPicture() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final response = await _imagePicker.retrieveLostData();
+      final file = response.file;
+      if (response.isEmpty || file == null) return;
+      await _savePickedImage(file);
+    } on Object {
+      // Ignore recovery errors; the user can pick the picture again.
+    }
+  }
+
+  String _pictureExtension(XFile image) {
+    final lower = '${image.path} ${image.name}'.toLowerCase();
+    if (lower.contains('.png')) return '.png';
+    return '.jpg';
+  }
+
+  Future<String?> _pickProfileImage({XFile? recoveredFile}) async {
+    try {
+      final picked =
+          recoveredFile ??
+          await _imagePicker.pickImage(
+            source: ImageSource.gallery,
+            maxWidth: 1024,
+            maxHeight: 1024,
+            imageQuality: 88,
+            requestFullMetadata: false,
+          );
+      if (picked == null) return null;
+      return await _savePickedImage(picked);
+    } on Object {
+      _message('Could not open the gallery. Please try again.');
+      return null;
+    }
+  }
+
+  Future<String?> _savePickedImage(XFile picked) async {
+    try {
+      final bytes = await picked.readAsBytes();
+      if (bytes.isEmpty) {
+        _message('That image is empty. Please choose another picture.');
+        return null;
+      }
+      try {
+        final codec = await ui.instantiateImageCodec(bytes);
+        final frame = await codec.getNextFrame();
+        frame.image.dispose();
+        codec.dispose();
+      } on Object {
+        _message(
+          'That file is not a valid image. Please choose a JPG or PNG picture.',
+        );
+        return null;
+      }
+      final docs = await getApplicationDocumentsDirectory();
+      final dir = Directory(
+        '${docs.path}${Platform.pathSeparator}profile_pictures',
+      );
+      if (!await dir.exists()) await dir.create(recursive: true);
+      final ext = _pictureExtension(picked);
+      final target = File(
+        '${dir.path}${Platform.pathSeparator}avatar_${DateTime.now().millisecondsSinceEpoch}$ext',
+      );
+      await target.writeAsBytes(bytes, flush: true);
+      final oldPath = _avatarPath;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_avatarPrefKey, target.path);
+      if (mounted) setState(() => _avatarPath = target.path);
+      await _deleteSavedImage(oldPath, keepPath: target.path);
+      _message('Profile picture updated.');
+      return target.path;
+    } on Object {
+      _message('Could not save that picture. Please try again.');
+      return null;
+    }
+  }
+
+  Future<void> _deleteSavedImage(String? path, {String? keepPath}) async {
+    if (path == null || path.isEmpty || path == keepPath) return;
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final normalized = path.replaceAll('\\', '/');
+      final docsNormalized = docs.path.replaceAll('\\', '/');
+      if (!normalized.startsWith(docsNormalized)) return;
+      final file = File(path);
+      if (await file.exists()) await file.delete();
+    } on Object {
+      // Ignore cleanup errors; the new picture is already saved.
+    }
+  }
+
+  Future<void> _removeProfileImage() async {
+    try {
+      final oldPath = _avatarPath;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_avatarPrefKey);
+      await _deleteSavedImage(oldPath);
+      if (mounted) setState(() => _avatarPath = null);
+      final user = _user;
+      if (user != null && _meta('avatar_url').isNotEmpty) {
+        try {
+          await Supabase.instance.client.auth.updateUser(
+            UserAttributes(
+              data: <String, dynamic>{
+                ...?user.userMetadata,
+                'avatar_url': '',
+              },
+            ),
+          );
+        } on Object {
+          // The local picture is removed even if old URL metadata stays.
+        }
+      }
+      _message('Profile picture removed.');
+    } on Object {
+      _message('Could not remove your profile picture. Please try again.');
+    }
+  }
+
   String _meta(String key, [String fallback = '']) =>
       _user?.userMetadata?[key]?.toString() ?? fallback;
 
@@ -101,9 +256,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   void _message(String text) {
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-    }
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.hideCurrentSnackBar();
+    messenger?.showSnackBar(SnackBar(content: Text(text)));
   }
 
   Future<void> _editProfile() async {
@@ -112,91 +268,138 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final name = TextEditingController(text: _meta('full_name', _meta('name')));
     final preferred = TextEditingController(text: _meta('preferred_name'));
     final dob = TextEditingController(text: _meta('date_of_birth'));
-    final avatar = TextEditingController(text: _meta('avatar_url'));
+    var dialogAvatarPath = _avatarPath;
+    var dialogRemoved = false;
     final result = await showDialog<Map<String, String>?>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Edit your profile'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: name,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(labelText: 'Your name'),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) {
+          final initialName = preferred.text.trim().isNotEmpty
+              ? preferred.text.trim()
+              : name.text.trim();
+          final initial = initialName.isEmpty
+              ? 'L'
+              : initialName[0].toUpperCase();
+          final hasPicture =
+              dialogAvatarPath != null ||
+              (!dialogRemoved && _meta('avatar_url').isNotEmpty);
+          return AlertDialog(
+            title: const Text('Edit your profile'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      _ProfileAvatar(
+                        initial: initial,
+                        localPath: dialogAvatarPath,
+                        networkUrl: dialogRemoved ? null : _meta('avatar_url'),
+                        radius: 28,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                final saved = await _pickProfileImage();
+                                if (!dialogContext.mounted || saved == null) {
+                                  return;
+                                }
+                                setDialogState(() {
+                                  dialogAvatarPath = saved;
+                                  dialogRemoved = false;
+                                });
+                              },
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                minimumSize: const Size(0, 40),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              icon: const Icon(
+                                Icons.photo_library_outlined,
+                                size: 16,
+                              ),
+                              label: const Text(
+                                'Choose from gallery',
+                                style: TextStyle(fontSize: 12.5),
+                              ),
+                            ),
+                            if (hasPicture)
+                              TextButton.icon(
+                                onPressed: () async {
+                                  await _removeProfileImage();
+                                  if (!dialogContext.mounted) return;
+                                  setDialogState(() {
+                                    dialogAvatarPath = null;
+                                    dialogRemoved = true;
+                                  });
+                                },
+                                icon: const Icon(Icons.delete_outline, size: 18),
+                                label: const Text('Remove picture'),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: name,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(labelText: 'Your name'),
+                  ),
+                  TextField(
+                    controller: preferred,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(
+                      labelText: 'Preferred name',
+                    ),
+                  ),
+                  TextField(
+                    controller: dob,
+                    readOnly: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Date of birth (optional)',
+                      hintText: 'Choose a date',
+                    ),
+                    onTap: () async {
+                      final date = await showDatePicker(
+                        context: dialogContext,
+                        initialDate: DateTime(2000),
+                        firstDate: DateTime(1900),
+                        lastDate: DateTime.now(),
+                      );
+                      if (date != null) {
+                        dob.text = DateFormat('yyyy-MM-dd').format(date);
+                      }
+                    },
+                  ),
+                ],
               ),
-              TextField(
-                controller: preferred,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(labelText: 'Preferred name'),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancel'),
               ),
-              TextField(
-                controller: dob,
-                readOnly: true,
-                decoration: const InputDecoration(
-                  labelText: 'Date of birth (optional)',
-                  hintText: 'Choose a date',
-                ),
-                onTap: () async {
-                  final date = await showDatePicker(
-                    context: dialogContext,
-                    initialDate: DateTime(2000),
-                    firstDate: DateTime(1900),
-                    lastDate: DateTime.now(),
-                  );
-                  if (date != null)
-                    dob.text = DateFormat('yyyy-MM-dd').format(date);
+              FilledButton(
+                onPressed: () {
+                  Navigator.pop(dialogContext, {
+                    'full_name': name.text.trim(),
+                    'preferred_name': preferred.text.trim(),
+                    'date_of_birth': dob.text.trim(),
+                  });
                 },
-              ),
-              TextField(
-                controller: avatar,
-                keyboardType: TextInputType.url,
-                decoration: const InputDecoration(
-                  labelText: 'Profile picture URL (optional)',
-                  helperText:
-                      'A hosted image URL; uploads need a configured storage service.',
-                ),
-              ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: () => avatar.clear(),
-                  icon: const Icon(Icons.delete_outline),
-                  label: const Text('Remove profile picture'),
-                ),
+                child: const Text('Save'),
               ),
             ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final uri = avatar.text.trim();
-              if (uri.isNotEmpty &&
-                  (Uri.tryParse(uri)?.hasAbsolutePath != true ||
-                      !uri.startsWith('https://'))) {
-                ScaffoldMessenger.of(dialogContext).showSnackBar(
-                  const SnackBar(
-                    content: Text('Use a secure https image URL.'),
-                  ),
-                );
-                return;
-              }
-              Navigator.pop(dialogContext, {
-                'full_name': name.text.trim(),
-                'preferred_name': preferred.text.trim(),
-                'date_of_birth': dob.text.trim(),
-                'avatar_url': uri,
-              });
-            },
-            child: const Text('Save'),
-          ),
-        ],
+          );
+        },
       ),
     );
     if (result != null) {
@@ -204,7 +407,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         'full_name': result['full_name'],
         'preferred_name': result['preferred_name'],
         'date_of_birth': result['date_of_birth'],
-        'avatar_url': result['avatar_url'],
       });
     }
   }
@@ -547,6 +749,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 ),
                 busy: _saving,
                 onEdit: _editProfile,
+                avatarPath: _avatarPath,
+                onPickPicture: () {
+                  _pickProfileImage();
+                },
               ),
               const SizedBox(height: 14),
               _profileSectionTitle(
@@ -1197,17 +1403,91 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   );
 }
 
+class _ProfileAvatar extends StatelessWidget {
+  const _ProfileAvatar({
+    required this.initial,
+    this.localPath,
+    this.networkUrl,
+    this.radius = 34,
+  });
+
+  final String initial;
+  final String? localPath;
+  final String? networkUrl;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = radius * 2;
+    final fallback = Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      color: Colors.white.withValues(alpha: .85),
+      child: Text(
+        initial,
+        style: TextStyle(
+          fontSize: radius * .72,
+          fontWeight: FontWeight.w700,
+          color: _profilePlum,
+        ),
+      ),
+    );
+    Widget? image;
+    if (localPath != null && localPath!.isNotEmpty) {
+      image = Image.file(
+        File(localPath!),
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => fallback,
+      );
+    } else if (networkUrl != null && networkUrl!.startsWith('https://')) {
+      image = Image.network(
+        networkUrl!,
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => fallback,
+      );
+    }
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: Colors.white.withValues(alpha: .85),
+        border: Border.all(color: Colors.white.withValues(alpha: .9), width: 2),
+        boxShadow: [
+          BoxShadow(
+            color: _profilePlum.withValues(alpha: .15),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: ClipOval(
+        child: SizedBox(width: size, height: size, child: image ?? fallback),
+      ),
+    );
+  }
+}
+
 class _ProfileHero extends StatelessWidget {
   const _ProfileHero({
     required this.user,
     required this.name,
     required this.busy,
     required this.onEdit,
+    required this.avatarPath,
+    required this.onPickPicture,
   });
   final User? user;
   final String name;
   final bool busy;
   final VoidCallback onEdit;
+  final String? avatarPath;
+  final VoidCallback onPickPicture;
   @override
   Widget build(BuildContext context) {
     final email = user?.email;
@@ -1271,22 +1551,43 @@ class _ProfileHero extends StatelessWidget {
                 const SizedBox(height: 18),
                 Row(
                   children: [
-                    CircleAvatar(
-                      radius: 34,
-                      backgroundColor: Colors.white.withValues(alpha: .85),
-                      foregroundColor: _profilePlum,
-                      backgroundImage: url != null && url.startsWith('https://')
-                          ? NetworkImage(url)
-                          : null,
-                      child: url != null && url.startsWith('https://')
-                          ? null
-                          : Text(
-                              first,
-                              style: const TextStyle(
-                                fontSize: 25,
-                                fontWeight: FontWeight.w700,
+                    Semantics(
+                      button: true,
+                      label: 'Change profile picture',
+                      child: GestureDetector(
+                        onTap: busy ? null : onPickPicture,
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            _ProfileAvatar(
+                              initial: first,
+                              localPath: avatarPath,
+                              networkUrl: url,
+                            ),
+                            Positioned(
+                              right: -2,
+                              bottom: -2,
+                              child: Container(
+                                width: 24,
+                                height: 24,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: _profilePlum,
+                                  border: Border.all(
+                                    color: Colors.white,
+                                    width: 2,
+                                  ),
+                                ),
+                                child: const Icon(
+                                  Icons.camera_alt_rounded,
+                                  size: 12,
+                                  color: Colors.white,
+                                ),
                               ),
                             ),
+                          ],
+                        ),
+                      ),
                     ),
                     const SizedBox(width: 14),
                     Expanded(

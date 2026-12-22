@@ -73,17 +73,14 @@ class _Brand extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      Container(
-        width: 45,
-        height: 45,
-        decoration: const BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: LinearGradient(colors: [lunaSecondary, lunaPrimary]),
-        ),
-        child: const Icon(
-          Icons.nightlight_round,
-          color: Colors.white,
-          size: 26,
+      ClipRRect(
+        borderRadius: BorderRadius.circular(13),
+        child: Image.asset(
+          'assets/images/lunacycle_logo.png',
+          width: 45,
+          height: 45,
+          fit: BoxFit.contain,
+          semanticLabel: 'LunaCycle logo',
         ),
       ),
       const SizedBox(width: 11),
