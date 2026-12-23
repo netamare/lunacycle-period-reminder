@@ -1,4 +1,4 @@
-/// Model and option maps for the sexual health module.
+// Model and option maps for the sexual health module.
 ///
 /// The backend keeps every sensitive field optional. The map based model keeps
 /// that behaviour: values that are not set stay out of the request body.

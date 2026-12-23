@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import 'sexual_health_models.dart';
+
 /// Shared style and small widgets for the sexual health screens.
 const shRose = Color(0xFFCE789D);
 const shPlum = Color(0xFF755B88);

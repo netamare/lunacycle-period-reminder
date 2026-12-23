@@ -6407,7 +6407,9 @@ class _SexualHealthHomeCard extends ConsumerWidget {
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          gradient: const [Color(0xFFFFF0F4), Color(0xFFFFFCFD)],
+          gradient: const LinearGradient(
+            colors: [Color(0xFFFFF0F4), Color(0xFFFFFCFD)],
+          ),
           borderRadius: BorderRadius.circular(18),
           border: Border.all(color: const Color(0xFF755B88).withValues(alpha: .12)),
           boxShadow: [

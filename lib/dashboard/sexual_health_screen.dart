@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../backend/backend_api.dart';
 import '../backend/backend_providers.dart';
 import '../core/widgets/luna_chatbot_fab.dart';
 import '../routing/app_routes.dart';
@@ -304,8 +303,7 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
                     if (record.painExperienced == true)
                       ShRow(
                         'Pain',
-                        '${record.painSeverity ?? '?'} / 10'
-                            '${record.painLocation == null ? '' : ' · ${shLabel(shPainLocations, record.painLocation)}'}',
+                        '${record.painSeverity ?? '?'} / 10',
                       ),
                     if (record.symptoms.isNotEmpty)
                       ShRow(
@@ -327,15 +325,15 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
                 ),
               ),
             ),
-          if (_hasMore)
-            Center(
-              child: TextButton(
-                onPressed: _loadingMore ? null : _loadMore,
-                child: Text(_loadingMore ? 'Loading...' : 'Load more'),
-              ),
-            ),
         ],
-      ),
+      if (_hasMore)
+        Center(
+          child: TextButton(
+            onPressed: _loadingMore ? null : _loadMore,
+            child: Text(_loadingMore ? 'Loading...' : 'Load more'),
+          ),
+        ),
+      ],
     );
   }
 }

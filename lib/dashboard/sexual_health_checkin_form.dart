@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../backend/backend_api.dart';
 import '../backend/backend_providers.dart';
 import 'sexual_health_models.dart';
 import 'sexual_health_widgets.dart';
@@ -279,7 +278,7 @@ class _SexualHealthCheckInFormState
                     ),
                   ),
                   Text(
-                    _date == null ? '' : _date.toIso8601String().split('T').first,
+                    _date.toIso8601String().split('T').first,
                     style: const TextStyle(
                       color: shInk,
                       fontSize: 12,
