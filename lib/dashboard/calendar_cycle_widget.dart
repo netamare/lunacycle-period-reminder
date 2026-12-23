@@ -312,6 +312,18 @@ class CalendarCycleWidget extends ConsumerWidget {
       }
     }
     final notesController = TextEditingController();
+    var controllersDisposed = false;
+    void disposeControllers() {
+      if (controllersDisposed) return;
+      controllersDisposed = true;
+      try {
+        notesController.dispose();
+      } catch (_) {}
+      try {
+        cycleLengthController.dispose();
+      } catch (_) {}
+    }
+
     syncPainLevels();
     final rootContext = context;
     await showDialog<void>(
@@ -580,47 +592,56 @@ class CalendarCycleWidget extends ConsumerWidget {
                   }
                   // Close the dialog first so the UI stays on the Calendar tab.
                   if (context.mounted) Navigator.pop(context);
-                  // Force an immediate refetch so 'Cycle at a glance' updates now.
+                  // Wait for the dialog's exit animation to finish before
+                  // touching providers, to avoid "_dependents.isEmpty" and
+                  // "used after disposed" assertion errors.
+                  await Future.delayed(const Duration(milliseconds: 350));
+                  disposeControllers();
+                  if (!rootContext.mounted) return;
                   ref.invalidate(homeDataProvider);
                   ref.invalidate(calendarMonthLogsProvider(month));
                   ref.invalidate(cycleCurrentProvider);
                   ref.invalidate(cyclePredictionsProvider);
                   ref.invalidate(cycleHistoryProvider);
+                  ref.invalidate(cycleHistoryProvider((page: 1, limit: 50)));
+                  ref.invalidate(cycleHistoryProvider((page: 1, limit: 100)));
+                  try {
+                    await ref.read(cycleHistoryProvider((page: 1, limit: 50)).future);
+                  } catch (_) {}
                   try {
                     await ref.read(homeDataProvider.future);
                   } catch (_) {}
-                  // Show result on the still-mounted Calendar screen.
-                  if (rootContext.mounted) {
-                    if (supabaseError == null && backendOk) {
-                      ScaffoldMessenger.of(rootContext).showSnackBar(
-                        const SnackBar(content: Text('Period record saved.')),
-                      );
-                    } else if (supabaseError == null && !backendOk) {
-                      ScaffoldMessenger.of(rootContext).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            'Period saved to daily log, but cycle sync failed: ${backendError ?? 'unknown'}',
-                          ),
+                  if (!rootContext.mounted) return;
+                  final messenger = ScaffoldMessenger.of(rootContext);
+                  if (supabaseError == null && backendOk) {
+                    messenger.showSnackBar(
+                      const SnackBar(content: Text('Period record saved.')),
+                    );
+                  } else if (supabaseError == null && !backendOk) {
+                    messenger.showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Period saved to daily log, but cycle sync failed: ${backendError ?? 'unknown'}',
                         ),
-                      );
-                    } else if (supabaseError != null && backendOk) {
-                      ScaffoldMessenger.of(rootContext).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            'Saved to cycle history, but daily log sync failed: $supabaseError',
-                          ),
+                      ),
+                    );
+                  } else if (supabaseError != null && backendOk) {
+                    messenger.showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Saved to cycle history, but daily log sync failed: $supabaseError',
                         ),
-                      );
-                    } else {
-                      ScaffoldMessenger.of(rootContext).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            'Could not save period: $supabaseError'
-                            '${backendError != null ? ' (backend: $backendError)' : ''}',
-                          ),
+                      ),
+                    );
+                  } else {
+                    messenger.showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Could not save period: $supabaseError'
+                          '${backendError != null ? ' (backend: $backendError)' : ''}',
                         ),
-                      );
-                    }
+                      ),
+                    );
                   }
                 } catch (e) {
                   if (rootContext.mounted) {
@@ -636,8 +657,9 @@ class CalendarCycleWidget extends ConsumerWidget {
         ),
       ),
     );
-    notesController.dispose();
-    cycleLengthController.dispose();
+    // Dispose controllers after the dialog's exit animation completes (covers
+    // the cancel path, where Save is never pressed).
+    Future.delayed(const Duration(milliseconds: 350), disposeControllers);
   }
 
   Set<String> _periodDayKeys(

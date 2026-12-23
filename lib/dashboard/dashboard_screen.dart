@@ -16,6 +16,7 @@ import 'insights_screen.dart';
 import 'home_repository.dart';
 import 'backend_logging.dart';
 import 'calendar_cycle_widget.dart';
+import '../backend/backend_providers.dart';
 import 'profile_screen.dart';
 import 'app_preferences.dart';
 
@@ -1822,6 +1823,15 @@ class _CalendarMonthView extends ConsumerWidget {
                     onSelect: onSelect,
                   ),
                   const SizedBox(height: 13),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => _clearAllCycles(context, ref, month),
+                      icon: const Icon(Icons.delete_sweep_rounded, size: 18),
+                      label: const Text('Clear cycles'),
+                    ),
+                  ),
+                  const SizedBox(height: 13),
                   CalendarCycleWidget(data: data, month: month),
                   const SizedBox(height: 13),
                   AnimatedSwitcher(
@@ -1850,6 +1860,8 @@ class _CalendarMonthView extends ConsumerWidget {
                     ),
                   ),
                   const SizedBox(height: 13),
+                  CycleHistoryCard(periods: data.periods),
+                  const SizedBox(height: 13),
                   _CalendarInsights(data: data),
                   const SizedBox(height: 10),
                   const Text(
@@ -1864,6 +1876,90 @@ class _CalendarMonthView extends ConsumerWidget {
         );
       },
     );
+  }
+}
+
+Future<void> _clearAllCycles(
+  BuildContext context,
+  WidgetRef ref,
+  DateTime month,
+) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Clear all cycles?'),
+      content: const Text(
+        'This removes all saved period dates and cycle history. '
+        'Predictions will reset until you log a new period.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Clear'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true) return;
+  try {
+    final client = Supabase.instance.client;
+    final user = client.auth.currentUser;
+    if (user != null) {
+      await client.from('period_logs').delete().eq('user_id', user.id);
+    }
+    final api = ref.read(backendApiProvider);
+    var page = 1;
+    while (true) {
+      final response = await api.cycleHistory(page: page, limit: 100);
+      final items = response['data'];
+      if (items is! List || items.isEmpty) break;
+      for (final row in items) {
+        if (row is! Map<String, dynamic>) continue;
+        final id = (row['id'])?.toString();
+        if (id == null || id.isEmpty) continue;
+        try {
+          await api.deleteCycle(id);
+        } catch (_) {
+          // Continue deleting the rest.
+        }
+      }
+      if (items.length < 100) break;
+      page++;
+    }
+    ref.invalidate(homeDataProvider);
+    ref.invalidate(calendarMonthLogsProvider(month));
+    ref.invalidate(cycleCurrentProvider);
+    ref.invalidate(cyclePredictionsProvider);
+    ref.invalidate(cycleHistoryProvider);
+    ref.invalidate(cycleHistoryProvider((page: 1, limit: 50)));
+    ref.invalidate(cycleHistoryProvider((page: 1, limit: 100)));
+    try {
+      await ref.read(homeDataProvider.future);
+    } catch (_) {}
+    try {
+      await ref.read(cycleCurrentProvider.future);
+    } catch (_) {}
+    try {
+      await ref.read(cyclePredictionsProvider.future);
+    } catch (_) {}
+    try {
+      await ref.read(cycleHistoryProvider((page: 1, limit: 50)).future);
+    } catch (_) {}
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('All cycles cleared.')),
+      );
+    }
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not clear cycles: $e')),
+      );
+    }
   }
 }
 

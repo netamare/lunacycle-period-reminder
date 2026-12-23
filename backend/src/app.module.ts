@@ -7,6 +7,8 @@ import { AiModule } from './ai/ai.module';
 import { CycleModule } from './cycle/cycle.module';
 import { SupabaseModule } from './supabase/supabase.module';
 import { SymptomsModule } from './symptoms/symptoms.module';
+import { HealthPatternsModule } from './health-patterns/health-patterns.module';
+import { SexualHealthModule } from './sexual-health/sexual-health.module';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -25,6 +27,8 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     AiModule,
     CycleModule,
     SymptomsModule,
+    HealthPatternsModule,
+    SexualHealthModule,
   ],
   controllers: [AppController],
   providers: [AppService],

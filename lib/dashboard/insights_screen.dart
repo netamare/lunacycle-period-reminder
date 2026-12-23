@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'home_repository.dart';
 import 'backend_insights_section.dart';
+import 'health_patterns_section.dart';
 
 const _rose = Color(0xFFCE789D);
 const _plum = Color(0xFF755B88);
@@ -93,77 +94,8 @@ class _InsightsContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cycleLengths = _cycleLengthSeries(data.periods);
-    final periodLengths = _periodLengthSeries(data.periods);
     final windowLogs = _logsInWindow(data.logs, days);
     final previous = _previousStarts(data.periods);
-    final currentDay = data.cycleDay;
-    final nextPeriod =
-        data.lastPeriod != null &&
-            data.cycleLength != null &&
-            data.cycleLength! >= 18
-        ? data.lastPeriod!.add(Duration(days: data.cycleLength!))
-        : null;
-    final stats = [
-      _InsightMetric(
-        icon: Icons.autorenew_rounded,
-        label: 'AVERAGE CYCLE',
-        value: cycleLengths.isNotEmpty
-            ? '${_average(cycleLengths.map((v) => v.days).toList()).round()} days'
-            : data.cycleLength == null
-            ? 'Not set'
-            : '${data.cycleLength} days',
-        hint: cycleLengths.isNotEmpty
-            ? 'From ${cycleLengths.length} saved intervals'
-            : 'Saved cycle setting',
-        color: _plum,
-      ),
-      _InsightMetric(
-        icon: Icons.water_drop_outlined,
-        label: 'AVERAGE PERIOD',
-        value: periodLengths.isEmpty
-            ? 'Not available'
-            : '${_average(periodLengths.map((v) => v.days).toList()).round()} days',
-        hint: periodLengths.isEmpty
-            ? 'Needs saved start and end dates'
-            : 'From ${periodLengths.length} recorded periods',
-        color: _rose,
-      ),
-      _InsightMetric(
-        icon: Icons.circle_outlined,
-        label: 'CURRENT CYCLE',
-        value: currentDay == null ? 'Not available' : 'Day $currentDay',
-        hint: 'Counted from your latest start',
-        color: const Color(0xFF9B79AD),
-      ),
-      _InsightMetric(
-        icon: Icons.timeline_rounded,
-        label: 'CYCLE REGULARITY',
-        value: cycleLengths.length < 3
-            ? 'More history needed'
-            : '${cycleLengths.map((v) => v.days).reduce((a, b) => a < b ? a : b)}–${cycleLengths.map((v) => v.days).reduce((a, b) => a > b ? a : b)} days',
-        hint: cycleLengths.length < 3
-            ? 'Save 3 intervals to compare'
-            : 'Observed range · ${cycleLengths.length} intervals',
-        color: const Color(0xFFB2819A),
-      ),
-      _InsightMetric(
-        icon: Icons.event_available_rounded,
-        label: 'NEXT PERIOD',
-        value: nextPeriod == null
-            ? 'Not estimated'
-            : nextPeriod.isBefore(DateUtils.dateOnly(DateTime.now()))
-            ? 'Estimate passed'
-            : DateFormat('MMM d').format(nextPeriod),
-        hint:
-            nextPeriod != null &&
-                nextPeriod.isBefore(DateUtils.dateOnly(DateTime.now()))
-            ? 'Log a period to refresh the estimate'
-            : 'Estimate based on saved average',
-        color: const Color(0xFF9A86BA),
-        estimate: nextPeriod != null,
-      ),
-    ];
     final moodCounts = _moodCounts(windowLogs);
     final symptomCounts = _symptomCounts(windowLogs);
     final sleepLogs = _numberSeries(windowLogs, 'sleep_hours');
@@ -182,24 +114,9 @@ class _InsightsContent extends StatelessWidget {
             children: [
               const _InsightsHero(),
               const SizedBox(height: 17),
-              _SectionHeading(
-                title: 'Your cycle, in a glance',
-                trailing: 'From saved history',
-              ),
-              const SizedBox(height: 9),
-              _MetricGrid(metrics: stats),
-              const SizedBox(height: 16),
-              _SectionHeading(
-                title: 'Cycle history',
-                trailing: 'Recorded dates',
-              ),
-              const SizedBox(height: 9),
-              _CycleHistoryCard(
-                cycleLengths: cycleLengths,
-                periodLengths: periodLengths,
-              ),
-              const SizedBox(height: 16),
               const BackendInsightsSection(),
+              const SizedBox(height: 16),
+              const HealthPatternsSection(),
               const SizedBox(height: 16),
               _RangeSelector(days: days, onChanged: onDaysChanged),
               const SizedBox(height: 13),
@@ -570,177 +487,66 @@ class _SectionHeading extends StatelessWidget {
   );
 }
 
-class _InsightMetric {
-  const _InsightMetric({
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.hint,
-    required this.color,
-    this.estimate = false,
-  });
-  final IconData icon;
-  final String label, value, hint;
-  final Color color;
-  final bool estimate;
-}
-
-class _MetricGrid extends StatelessWidget {
-  const _MetricGrid({required this.metrics});
-  final List<_InsightMetric> metrics;
+class CycleHistoryCard extends StatelessWidget {
+  const CycleHistoryCard({super.key, required this.periods});
+  final List<Map<String, dynamic>> periods;
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final columns = constraints.maxWidth > 600
-          ? 5
-          : constraints.maxWidth > 390
-          ? 3
-          : 2;
-      return GridView.count(
-        crossAxisCount: columns,
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        childAspectRatio: columns == 5
-            ? 1.05
-            : columns == 3
-            ? 1.25
-            : 1.42,
-        crossAxisSpacing: 8,
-        mainAxisSpacing: 8,
-        children: [for (final metric in metrics) _MetricTile(metric: metric)],
-      );
-    },
-  );
-}
-
-class _MetricTile extends StatelessWidget {
-  const _MetricTile({required this.metric});
-  final _InsightMetric metric;
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(11),
-    decoration: BoxDecoration(
-      gradient: LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [metric.color.withValues(alpha: .12), const Color(0xFFFFFCFD)],
-      ),
-      borderRadius: BorderRadius.circular(18),
-      border: Border.all(color: Colors.white),
-      boxShadow: [
-        BoxShadow(
-          color: _plum.withValues(alpha: .045),
-          blurRadius: 12,
-          offset: const Offset(0, 4),
-        ),
-      ],
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Row(
-          children: [
-            Icon(metric.icon, size: 15, color: metric.color),
-            const SizedBox(width: 5),
-            Expanded(
-              child: Text(
-                metric.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: metric.color,
-                  fontSize: 7.2,
-                  letterSpacing: .38,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
+  Widget build(BuildContext context) {
+    final cycleLengths = _cycleLengthSeries(periods);
+    final periodLengths = _periodLengthSeries(periods);
+    return _InsightsCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Cycle length',
+            style: TextStyle(
+              color: _ink,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
             ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Text(
-          metric.value,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            color: _ink,
-            fontSize: 13,
-            height: 1.1,
-            fontWeight: FontWeight.w700,
           ),
-        ),
-        const SizedBox(height: 3),
-        Text(
-          metric.estimate ? 'Estimate · ${metric.hint}' : metric.hint,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(color: _muted, fontSize: 7.5, height: 1.2),
-        ),
-      ],
-    ),
-  );
-}
-
-class _CycleHistoryCard extends StatelessWidget {
-  const _CycleHistoryCard({
-    required this.cycleLengths,
-    required this.periodLengths,
-  });
-  final List<_CyclePoint> cycleLengths, periodLengths;
-  @override
-  Widget build(BuildContext context) => _InsightsCard(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'Cycle length',
-          style: TextStyle(
-            color: _ink,
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
+          const SizedBox(height: 2),
+          const Text(
+            'Days between your saved period starts',
+            style: TextStyle(color: _muted, fontSize: 9),
           ),
-        ),
-        const SizedBox(height: 2),
-        const Text(
-          'Days between your saved period starts',
-          style: TextStyle(color: _muted, fontSize: 9),
-        ),
-        const SizedBox(height: 9),
-        if (cycleLengths.isEmpty)
-          const _InsightsEmptyState(
-            message:
-                'Cycle history will appear when you have more saved period starts.',
-          )
-        else
-          _CycleTrendChart(points: cycleLengths, color: _plum, unit: 'days'),
-        const SizedBox(height: 10),
-        const Divider(height: 1, color: Color(0xFFF1EAF2)),
-        const SizedBox(height: 10),
-        const Text(
-          'Period duration',
-          style: TextStyle(
-            color: _ink,
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
+          const SizedBox(height: 9),
+          if (cycleLengths.isEmpty)
+            const _InsightsEmptyState(
+              message:
+                  'Cycle history will appear when you have more saved period starts.',
+            )
+          else
+            _CycleTrendChart(points: cycleLengths, color: _plum, unit: 'days'),
+          const SizedBox(height: 10),
+          const Divider(height: 1, color: Color(0xFFF1EAF2)),
+          const SizedBox(height: 10),
+          const Text(
+            'Period duration',
+            style: TextStyle(
+              color: _ink,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
           ),
-        ),
-        const SizedBox(height: 2),
-        const Text(
-          'Length from recorded start and end dates',
-          style: TextStyle(color: _muted, fontSize: 9),
-        ),
-        const SizedBox(height: 9),
-        if (periodLengths.length < 2)
-          const _InsightsEmptyState(
-            message:
-                'Duration trends need at least two saved periods with end dates.',
-          )
-        else
-          _CycleTrendChart(points: periodLengths, color: _rose, unit: 'days'),
-      ],
-    ),
-  );
+          const SizedBox(height: 2),
+          const Text(
+            'Length from recorded start and end dates',
+            style: TextStyle(color: _muted, fontSize: 9),
+          ),
+          const SizedBox(height: 9),
+          if (periodLengths.length < 2)
+            const _InsightsEmptyState(
+              message:
+                  'Duration trends need at least two saved periods with end dates.',
+            )
+          else
+            _CycleTrendChart(points: periodLengths, color: _rose, unit: 'days'),
+        ],
+      ),
+    );
+  }
 }
 
 class _CycleTrendChart extends StatelessWidget {

@@ -129,6 +129,8 @@ class BackendLoggingCard extends ConsumerWidget {
                   ref.invalidate(cycleCurrentProvider);
                   ref.invalidate(cyclePredictionsProvider);
                   ref.invalidate(cycleHistoryProvider);
+                  ref.invalidate(cycleHistoryProvider((page: 1, limit: 50)));
+                  ref.invalidate(cycleHistoryProvider((page: 1, limit: 100)));
                   if (context.mounted) {
                     Navigator.pop(context);
                     ScaffoldMessenger.of(context).showSnackBar(

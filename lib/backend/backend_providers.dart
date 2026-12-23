@@ -44,3 +44,45 @@ final symptomsSummaryProvider = FutureProvider<Map<String, dynamic>>((ref) async
   final response = await api.symptomSummary();
   return (response['data'] as Map<String, dynamic>?) ?? <String, dynamic>{};
 });
+
+final healthTodayProvider = FutureProvider<Map<String, dynamic>>((ref) async {
+  final api = ref.watch(backendApiProvider);
+  final response = await api.todayHealthPattern();
+  return response;
+});
+
+final healthSummaryProvider =
+    FutureProvider.family<Map<String, dynamic>, ({String? startDate, String? endDate})>(
+        (ref, args) async {
+  final api = ref.watch(backendApiProvider);
+  final response = await api.summaryHealthPatterns(
+    startDate: args.startDate,
+    endDate: args.endDate,
+  );
+  return response;
+});
+
+final healthTrendsProvider =
+    FutureProvider.family<Map<String, dynamic>, ({String period, String? startDate, String? endDate})>(
+        (ref, args) async {
+  final api = ref.watch(backendApiProvider);
+  final response = await api.trendsHealthPatterns(
+    period: args.period,
+    startDate: args.startDate,
+    endDate: args.endDate,
+  );
+  return response;
+});
+
+final healthCyclePatternsProvider = FutureProvider<Map<String, dynamic>>((ref) async {
+  final api = ref.watch(backendApiProvider);
+  final response = await api.cyclePatternsHealthPatterns();
+  return response;
+});
+
+final healthHistoryProvider = FutureProvider<List<dynamic>>((ref) async {
+  final api = ref.watch(backendApiProvider);
+  final response = await api.historyHealthPatterns();
+  if (response['data'] is List) return response['data'] as List<dynamic>;
+  return const [];
+});

@@ -161,6 +161,99 @@ class BackendApi {
       if (startDate != null) 'startDate': startDate,
       if (endDate != null) 'endDate': endDate,
     };
-    return get('/api/symptoms/summary', query: query);
+    return get('/api/symptoms/summary', query: query.isEmpty ? null : query);
+  }
+
+  // Health patterns
+  Future<Map<String, dynamic>> createHealthPattern(Map<String, dynamic> body) =>
+      post('/api/health-patterns', body);
+
+  Future<Map<String, dynamic>> updateHealthPattern(
+    String id,
+    Map<String, dynamic> body,
+  ) =>
+      patch('/api/health-patterns/$id', body);
+
+  Future<void> deleteHealthPattern(String id) async {
+    await delete('/api/health-patterns/$id');
+  }
+
+  Future<Map<String, dynamic>> getHealthPattern(String id) =>
+      get('/api/health-patterns/$id');
+
+  Future<Map<String, dynamic>> listHealthPatterns({
+    int page = 1,
+    int limit = 20,
+    String? primaryMood,
+    String? startDate,
+    String? endDate,
+  }) {
+    final query = <String, String>{
+      'page': '$page',
+      'limit': '$limit',
+      if (primaryMood != null) 'primaryMood': primaryMood,
+      if (startDate != null) 'startDate': startDate,
+      if (endDate != null) 'endDate': endDate,
+    };
+    return get('/api/health-patterns', query: query);
+  }
+
+  Future<Map<String, dynamic>> todayHealthPattern({String? timezone}) {
+    final query = <String, String>{
+      if (timezone != null) 'timezone': timezone,
+    };
+    return get('/api/health-patterns/today', query: query.isEmpty ? null : query);
+  }
+
+  Future<Map<String, dynamic>> historyHealthPatterns({
+    String? primaryMood,
+    String? startDate,
+    String? endDate,
+  }) {
+    final query = <String, String>{
+      if (primaryMood != null) 'primaryMood': primaryMood,
+      if (startDate != null) 'startDate': startDate,
+      if (endDate != null) 'endDate': endDate,
+    };
+    return get('/api/health-patterns/history', query: query.isEmpty ? null : query);
+  }
+
+  Future<Map<String, dynamic>> summaryHealthPatterns({
+    String? primaryMood,
+    String? startDate,
+    String? endDate,
+  }) {
+    final query = <String, String>{
+      if (primaryMood != null) 'primaryMood': primaryMood,
+      if (startDate != null) 'startDate': startDate,
+      if (endDate != null) 'endDate': endDate,
+    };
+    return get('/api/health-patterns/summary', query: query.isEmpty ? null : query);
+  }
+
+  Future<Map<String, dynamic>> trendsHealthPatterns({
+    String period = 'weekly',
+    String? startDate,
+    String? endDate,
+  }) {
+    final query = <String, String>{
+      'period': period,
+      if (startDate != null) 'startDate': startDate,
+      if (endDate != null) 'endDate': endDate,
+    };
+    return get('/api/health-patterns/trends', query: query);
+  }
+
+  Future<Map<String, dynamic>> cyclePatternsHealthPatterns({
+    String? primaryMood,
+    String? startDate,
+    String? endDate,
+  }) {
+    final query = <String, String>{
+      if (primaryMood != null) 'primaryMood': primaryMood,
+      if (startDate != null) 'startDate': startDate,
+      if (endDate != null) 'endDate': endDate,
+    };
+    return get('/api/health-patterns/cycle-patterns', query: query.isEmpty ? null : query);
   }
 }
