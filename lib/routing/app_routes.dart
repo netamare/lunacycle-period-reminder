@@ -6,4 +6,6 @@ abstract final class AppRoutes {
   static const resetPassword = '/reset-password';
   static const dashboard = '/dashboard';
   static const onboarding = '/onboarding';
+  static const lunaAi = '/luna-ai';
+  static const sexualHealth = '/sexual-health';
 }

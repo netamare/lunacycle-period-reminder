@@ -8,6 +8,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../auth/auth_repository.dart';
 import '../auth/auth_screens.dart';
 import '../dashboard/dashboard_screen.dart';
+import '../dashboard/luna_ai_screen.dart';
+import '../dashboard/sexual_health_screen.dart';
 import '../auth/onboarding_screen.dart';
 import 'app_routes.dart';
 
@@ -47,6 +49,16 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.dashboard,
         name: 'dashboard',
         builder: (context, state) => const DashboardScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.lunaAi,
+        name: 'luna-ai',
+        builder: (context, state) => const LunaAiScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.sexualHealth,
+        name: 'sexual-health',
+        builder: (context, state) => const SexualHealthScreen(),
       ),
       GoRoute(
         path: AppRoutes.onboarding,
@@ -89,6 +101,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           })();
 
       if (location == AppRoutes.dashboard && !signedIn) {
+        return AppRoutes.login;
+      }
+      if (location == AppRoutes.lunaAi && !signedIn) {
+        return AppRoutes.login;
+      }
+      if (location == AppRoutes.sexualHealth && !signedIn) {
         return AppRoutes.login;
       }
       if (location == AppRoutes.onboarding && !signedIn) {

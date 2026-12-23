@@ -17,6 +17,7 @@ import 'home_repository.dart';
 import 'backend_logging.dart';
 import 'calendar_cycle_widget.dart';
 import '../backend/backend_providers.dart';
+import '../core/widgets/luna_chatbot_fab.dart';
 import 'profile_screen.dart';
 import 'app_preferences.dart';
 
@@ -93,6 +94,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         const ProfileScreen(),
       ],
     ),
+    floatingActionButton: const LunaChatbotFab(),
     bottomNavigationBar: NavigationBar(
       selectedIndex: ref.watch(dashboardTabProvider),
       onDestinationSelected: (index) =>
@@ -445,7 +447,9 @@ class _TrackingFormState extends ConsumerState<_TrackingForm> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 760),
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 34),
+            // Extra bottom space keeps the save button clear of the Luna AI
+            // floating button that sits above the navigation bar.
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 92),
             children: [
               const _TrackingHero(),
               const SizedBox(height: 17),
@@ -3433,6 +3437,8 @@ class _HomeDashboard extends ConsumerWidget {
                 initial: today['journal']?.toString(),
               ),
               const SizedBox(height: 12),
+              const _SexualHealthHomeCard(),
+              const SizedBox(height: 12),
               const Text(
                 'Cycle, ovulation, and fertile-window dates are estimates based on the information you log. They can vary and are not contraception advice.',
                 textAlign: TextAlign.center,
@@ -6380,6 +6386,80 @@ class _HomeError extends StatelessWidget {
                   label: const Text('Copy Diagnostics'),
                 ),
               ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SexualHealthHomeCard extends ConsumerWidget {
+  const _SexualHealthHomeCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final today = ref.watch(sexualHealthTodayProvider);
+    final has = today.valueOrNull?['hasCheckIn'] == true;
+    final date = (today.valueOrNull?['data'] as Map?)?['date']?.toString();
+    return GestureDetector(
+      onTap: () => context.push(AppRoutes.sexualHealth),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          gradient: const [Color(0xFFFFF0F4), Color(0xFFFFFCFD)],
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFF755B88).withValues(alpha: .12)),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF755B88).withValues(alpha: .04),
+              blurRadius: 12,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF4ECF8),
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: const Icon(
+                Icons.favorite_border,
+                color: Color(0xFF755B88),
+                size: 19,
+              ),
+            ),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Sexual health',
+                    style: TextStyle(
+                      color: Color(0xFF49364F),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    has ? 'Last check-in: ${date ?? 'today'}' : 'Add a private check-in',
+                    style: const TextStyle(
+                      color: Color(0xFF8C7C90),
+                      fontSize: 10,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(
+              Icons.chevron_right_rounded,
+              color: Color(0xFF8C7C90),
             ),
           ],
         ),

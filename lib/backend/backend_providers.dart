@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../dashboard/sexual_health_models.dart';
 import 'backend_api.dart';
 
 final backendApiProvider = Provider<BackendApi>((ref) => BackendApi());
@@ -86,3 +87,71 @@ final healthHistoryProvider = FutureProvider<List<dynamic>>((ref) async {
   if (response['data'] is List) return response['data'] as List<dynamic>;
   return const [];
 });
+
+// Sexual health
+final sexualHealthTodayProvider = FutureProvider<Map<String, dynamic>>((
+  ref,
+) async {
+  final api = ref.watch(backendApiProvider);
+  return api.todaySexualHealth();
+});
+
+/// First page of the check-in history. Newest first.
+final sexualHealthHistoryProvider =
+    FutureProvider.family<List<SexualHealthCheckIn>, SexualHealthFilters>((
+      ref,
+      filters,
+    ) async {
+      final api = ref.watch(backendApiProvider);
+      final response = await api.historySexualHealth(
+        page: 1,
+        limit: 20,
+        query: shFilterQuery(filters),
+      );
+      final data = response['data'];
+      if (data is! List) return const [];
+      return data
+          .whereType<Map<String, dynamic>>()
+          .map(SexualHealthCheckIn.new)
+          .toList();
+    });
+
+final sexualHealthSummaryProvider =
+    FutureProvider.family<Map<String, dynamic>, SexualHealthFilters>((
+      ref,
+      filters,
+    ) async {
+      final api = ref.watch(backendApiProvider);
+      final response = await api.summarySexualHealth(
+        query: shFilterQuery(filters),
+      );
+      return (response['data'] as Map<String, dynamic>?) ?? response;
+    });
+
+final sexualHealthPatternsProvider =
+    FutureProvider.family<Map<String, dynamic>, SexualHealthFilters>((
+      ref,
+      filters,
+    ) async {
+      final api = ref.watch(backendApiProvider);
+      final response = await api.patternsSexualHealth(
+        query: shFilterQuery(filters),
+      );
+      return (response['data'] as Map<String, dynamic>?) ?? response;
+    });
+
+final sexualHealthPreferencesProvider = FutureProvider<Map<String, dynamic>>((
+  ref,
+) async {
+  final api = ref.watch(backendApiProvider);
+  final response = await api.getSexualHealthPreferences();
+  return (response['data'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+});
+
+/// Next assistant question for one concern.
+final sexualHealthQuestionProvider =
+    FutureProvider.family<Map<String, dynamic>, String>((ref, concern) async {
+      final api = ref.watch(backendApiProvider);
+      final response = await api.nextSexualHealthQuestion(concern);
+      return (response['data'] as Map<String, dynamic>?) ?? response;
+    });

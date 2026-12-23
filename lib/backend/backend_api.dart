@@ -256,4 +256,99 @@ class BackendApi {
     };
     return get('/api/health-patterns/cycle-patterns', query: query.isEmpty ? null : query);
   }
+
+  // Sexual health
+  Future<Map<String, dynamic>> createSexualHealthCheckIn(
+    Map<String, dynamic> body,
+  ) => post('/api/sexual-health/check-ins', body);
+
+  Future<Map<String, dynamic>> updateSexualHealthCheckIn(
+    String id,
+    Map<String, dynamic> body,
+  ) => patch('/api/sexual-health/check-ins/$id', body);
+
+  Future<void> deleteSexualHealthCheckIn(String id) async {
+    await delete('/api/sexual-health/check-ins/$id');
+  }
+
+  Future<Map<String, dynamic>> getSexualHealthCheckIn(String id) =>
+      get('/api/sexual-health/check-ins/$id');
+
+  Future<Map<String, dynamic>> listSexualHealthCheckIns({
+    int page = 1,
+    int limit = 20,
+    Map<String, String> query = const {},
+  }) {
+    final params = <String, String>{
+      'page': '$page',
+      'limit': '$limit',
+      ...query,
+    };
+    return get('/api/sexual-health/check-ins', query: params);
+  }
+
+  Future<Map<String, dynamic>> todaySexualHealth({String? timezone}) {
+    final query = <String, String>{
+      if (timezone != null) 'timezone': timezone,
+    };
+    return get(
+      '/api/sexual-health/check-ins/today',
+      query: query.isEmpty ? null : query,
+    );
+  }
+
+  Future<Map<String, dynamic>> historySexualHealth({
+    int page = 1,
+    int limit = 20,
+    Map<String, String> query = const {},
+  }) {
+    final params = <String, String>{
+      'page': '$page',
+      'limit': '$limit',
+      ...query,
+    };
+    return get('/api/sexual-health/check-ins/history', query: params);
+  }
+
+  Future<Map<String, dynamic>> summarySexualHealth({
+    Map<String, String> query = const {},
+  }) => get(
+    '/api/sexual-health/check-ins/summary',
+    query: query.isEmpty ? null : query,
+  );
+
+  Future<Map<String, dynamic>> patternsSexualHealth({
+    Map<String, String> query = const {},
+  }) => get(
+    '/api/sexual-health/check-ins/patterns',
+    query: query.isEmpty ? null : query,
+  );
+
+  Future<Map<String, dynamic>> getSexualHealthPreferences() =>
+      get('/api/sexual-health/preferences');
+
+  Future<Map<String, dynamic>> updateSexualHealthPreferences(
+    Map<String, dynamic> body,
+  ) => patch('/api/sexual-health/preferences', body);
+
+  Future<Map<String, dynamic>> nextSexualHealthQuestion(
+    String concern, {
+    int? days,
+  }) {
+    final query = <String, String>{
+      'concern': concern,
+      if (days != null) 'days': '$days',
+    };
+    return get('/api/sexual-health/assistant/next-question', query: query);
+  }
+
+  Future<Map<String, dynamic>> sexualHealthContext({int? days}) {
+    final query = <String, String>{
+      if (days != null) 'days': '$days',
+    };
+    return get(
+      '/api/sexual-health/assistant/context',
+      query: query.isEmpty ? null : query,
+    );
+  }
 }
