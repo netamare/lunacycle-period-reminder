@@ -890,6 +890,28 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ),
               const SizedBox(height: 14),
               _profileSectionTitle(
+                'Private wellness',
+                'Sexual health check-ins and patterns',
+                Icons.favorite_border,
+              ),
+              const SizedBox(height: 8),
+              _ProfileCard(
+                child: Column(
+                  children: [
+                    const _ProfileHint(
+                      'Everything here is optional and private. Nothing is shared with the assistant unless you turn on AI personalization in Settings.',
+                    ),
+                    const SizedBox(height: 8),
+                    _profileAction(
+                      'Open sexual health',
+                      Icons.favorite_border,
+                      () => context.push(AppRoutes.sexualHealth),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              _profileSectionTitle(
                 'Onboarding answers',
                 'Personalize your LunaCycle experience',
                 Icons.auto_awesome_outlined,

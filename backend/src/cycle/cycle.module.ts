@@ -10,6 +10,6 @@ import { PredictionService } from './prediction.service';
   imports: [AuthModule, SupabaseModule],
   controllers: [CycleController],
   providers: [CycleRepository, CycleService, PredictionService],
-  exports: [CycleService],
+  exports: [CycleService, PredictionService],
 })
 export class CycleModule {}

@@ -16,6 +16,8 @@ import 'insights_screen.dart';
 import 'home_repository.dart';
 import 'backend_logging.dart';
 import 'calendar_cycle_widget.dart';
+import '../backend/backend_providers.dart';
+import '../core/widgets/luna_chatbot_fab.dart';
 import 'profile_screen.dart';
 import 'app_preferences.dart';
 
@@ -92,6 +94,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         const ProfileScreen(),
       ],
     ),
+    floatingActionButton: const LunaChatbotFab(),
     bottomNavigationBar: NavigationBar(
       selectedIndex: ref.watch(dashboardTabProvider),
       onDestinationSelected: (index) =>
@@ -444,7 +447,9 @@ class _TrackingFormState extends ConsumerState<_TrackingForm> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 760),
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 34),
+            // Extra bottom space keeps the save button clear of the Luna AI
+            // floating button that sits above the navigation bar.
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 92),
             children: [
               const _TrackingHero(),
               const SizedBox(height: 17),
@@ -1822,6 +1827,15 @@ class _CalendarMonthView extends ConsumerWidget {
                     onSelect: onSelect,
                   ),
                   const SizedBox(height: 13),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => _clearAllCycles(context, ref, month),
+                      icon: const Icon(Icons.delete_sweep_rounded, size: 18),
+                      label: const Text('Clear cycles'),
+                    ),
+                  ),
+                  const SizedBox(height: 13),
                   CalendarCycleWidget(data: data, month: month),
                   const SizedBox(height: 13),
                   AnimatedSwitcher(
@@ -1850,6 +1864,8 @@ class _CalendarMonthView extends ConsumerWidget {
                     ),
                   ),
                   const SizedBox(height: 13),
+                  CycleHistoryCard(periods: data.periods),
+                  const SizedBox(height: 13),
                   _CalendarInsights(data: data),
                   const SizedBox(height: 10),
                   const Text(
@@ -1864,6 +1880,90 @@ class _CalendarMonthView extends ConsumerWidget {
         );
       },
     );
+  }
+}
+
+Future<void> _clearAllCycles(
+  BuildContext context,
+  WidgetRef ref,
+  DateTime month,
+) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Clear all cycles?'),
+      content: const Text(
+        'This removes all saved period dates and cycle history. '
+        'Predictions will reset until you log a new period.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Clear'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true) return;
+  try {
+    final client = Supabase.instance.client;
+    final user = client.auth.currentUser;
+    if (user != null) {
+      await client.from('period_logs').delete().eq('user_id', user.id);
+    }
+    final api = ref.read(backendApiProvider);
+    var page = 1;
+    while (true) {
+      final response = await api.cycleHistory(page: page, limit: 100);
+      final items = response['data'];
+      if (items is! List || items.isEmpty) break;
+      for (final row in items) {
+        if (row is! Map<String, dynamic>) continue;
+        final id = (row['id'])?.toString();
+        if (id == null || id.isEmpty) continue;
+        try {
+          await api.deleteCycle(id);
+        } catch (_) {
+          // Continue deleting the rest.
+        }
+      }
+      if (items.length < 100) break;
+      page++;
+    }
+    ref.invalidate(homeDataProvider);
+    ref.invalidate(calendarMonthLogsProvider(month));
+    ref.invalidate(cycleCurrentProvider);
+    ref.invalidate(cyclePredictionsProvider);
+    ref.invalidate(cycleHistoryProvider);
+    ref.invalidate(cycleHistoryProvider((page: 1, limit: 50)));
+    ref.invalidate(cycleHistoryProvider((page: 1, limit: 100)));
+    try {
+      await ref.read(homeDataProvider.future);
+    } catch (_) {}
+    try {
+      await ref.read(cycleCurrentProvider.future);
+    } catch (_) {}
+    try {
+      await ref.read(cyclePredictionsProvider.future);
+    } catch (_) {}
+    try {
+      await ref.read(cycleHistoryProvider((page: 1, limit: 50)).future);
+    } catch (_) {}
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('All cycles cleared.')),
+      );
+    }
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not clear cycles: $e')),
+      );
+    }
   }
 }
 
@@ -3336,6 +3436,8 @@ class _HomeDashboard extends ConsumerWidget {
                 userId: data.userId,
                 initial: today['journal']?.toString(),
               ),
+              const SizedBox(height: 12),
+              const _SexualHealthHomeCard(),
               const SizedBox(height: 12),
               const Text(
                 'Cycle, ovulation, and fertile-window dates are estimates based on the information you log. They can vary and are not contraception advice.',
@@ -6284,6 +6386,82 @@ class _HomeError extends StatelessWidget {
                   label: const Text('Copy Diagnostics'),
                 ),
               ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SexualHealthHomeCard extends ConsumerWidget {
+  const _SexualHealthHomeCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final today = ref.watch(sexualHealthTodayProvider);
+    final has = today.valueOrNull?['hasCheckIn'] == true;
+    final date = (today.valueOrNull?['data'] as Map?)?['date']?.toString();
+    return GestureDetector(
+      onTap: () => context.push(AppRoutes.sexualHealth),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [Color(0xFFFFF0F4), Color(0xFFFFFCFD)],
+          ),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFF755B88).withValues(alpha: .12)),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF755B88).withValues(alpha: .04),
+              blurRadius: 12,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF4ECF8),
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: const Icon(
+                Icons.favorite_border,
+                color: Color(0xFF755B88),
+                size: 19,
+              ),
+            ),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Sexual health',
+                    style: TextStyle(
+                      color: Color(0xFF49364F),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    has ? 'Last check-in: ${date ?? 'today'}' : 'Add a private check-in',
+                    style: const TextStyle(
+                      color: Color(0xFF8C7C90),
+                      fontSize: 10,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(
+              Icons.chevron_right_rounded,
+              color: Color(0xFF8C7C90),
             ),
           ],
         ),
