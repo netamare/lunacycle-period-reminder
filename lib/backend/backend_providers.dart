@@ -148,6 +148,43 @@ final sexualHealthPreferencesProvider = FutureProvider<Map<String, dynamic>>((
   return (response['data'] as Map<String, dynamic>?) ?? <String, dynamic>{};
 });
 
+
+/// Period support summary from the backend.
+final periodSupportSummaryProvider = FutureProvider<Map<String, dynamic>>((
+  ref,
+) async {
+  final api = ref.watch(backendApiProvider);
+  final response = await api.periodSupportSummary();
+  return (response['data'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+});
+
+/// Period support predictions from the backend.
+final periodSupportPredictionsProvider = FutureProvider<Map<String, dynamic>>((
+  ref,
+) async {
+  final api = ref.watch(backendApiProvider);
+  final response = await api.periodSupportPredictions();
+  return (response['data'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+});
+
+/// Period support patterns from the backend.
+final periodSupportPatternsProvider = FutureProvider<Map<String, dynamic>>((
+  ref,
+) async {
+  final api = ref.watch(backendApiProvider);
+  final response = await api.periodSupportPatterns();
+  return (response['data'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+});
+
+/// Period support options from the backend.
+final periodSupportOptionsProvider = FutureProvider<List<dynamic>>((ref) async {
+  final api = ref.watch(backendApiProvider);
+  final response = await api.periodSupportOptions();
+  final data = response['data'];
+  if (data is List) return data;
+  return const [];
+});
+
 /// Next assistant question for one concern.
 final sexualHealthQuestionProvider =
     FutureProvider.family<Map<String, dynamic>, String>((ref, concern) async {

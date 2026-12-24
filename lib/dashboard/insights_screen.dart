@@ -9,6 +9,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'home_repository.dart';
 import 'backend_insights_section.dart';
 import 'health_patterns_section.dart';
+import '../backend/backend_providers.dart';
+import '../routing/app_routes.dart';
+import 'package:go_router/go_router.dart';
 
 const _rose = Color(0xFFCE789D);
 const _plum = Color(0xFF755B88);
@@ -117,6 +120,8 @@ class _InsightsContent extends StatelessWidget {
               const BackendInsightsSection(),
               const SizedBox(height: 16),
               const HealthPatternsSection(),
+              const SizedBox(height: 16),
+              const PeriodSupportInsightsSection(),
               const SizedBox(height: 16),
               _RangeSelector(days: days, onChanged: onDaysChanged),
               const SizedBox(height: 13),
@@ -1982,4 +1987,170 @@ class _InsightsError extends StatelessWidget {
       ),
     ),
   );
+}
+
+class PeriodSupportInsightsSection extends ConsumerWidget {
+  const PeriodSupportInsightsSection({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final predictions = ref.watch(periodSupportPredictionsProvider);
+    final summary = ref.watch(periodSupportSummaryProvider);
+    final patterns = ref.watch(periodSupportPatternsProvider);
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFFFFF0F4), Color(0xFFF3EFFA), Color(0xFFFFFCFD)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.white),
+        boxShadow: [
+          BoxShadow(
+            color: _plum.withValues(alpha: .06),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.auto_awesome_rounded, color: _rose, size: 18),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Period support insights',
+                  style: TextStyle(color: _ink, fontSize: 14, fontWeight: FontWeight.w800),
+                ),
+              ),
+              TextButton(
+                onPressed: () => context.push(AppRoutes.periodSupport),
+                child: const Text('Open', style: TextStyle(fontSize: 11)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          predictions.when(
+            loading: () => const Padding(
+              padding: EdgeInsets.all(8),
+              child: CircularProgressIndicator(color: _rose, strokeWidth: 2),
+            ),
+            error: (e, _) => Text(
+              'Period predictions unavailable: $e',
+              style: const TextStyle(color: _muted, fontSize: 9),
+            ),
+            data: (data) {
+              final p = (data['prediction'] is Map)
+                  ? Map<String, dynamic>.from(data['prediction'] as Map)
+                  : data;
+              return Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _InsightPill(
+                    label: 'Next period',
+                    value: (p['estimatedNextPeriod'] ?? p['predictedNextPeriodStart'] ?? '—').toString(),
+                    color: _rose,
+                  ),
+                  _InsightPill(
+                    label: 'Avg cycle',
+                    value: '${p['averageCycleLength'] ?? '—'} days',
+                    color: _plum,
+                  ),
+                  _InsightPill(
+                    label: 'Ovulation',
+                    value: (p['estimatedOvulationDate'] ?? '—').toString(),
+                    color: const Color(0xFFE2A95F),
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 10),
+          summary.when(
+            loading: () => const SizedBox.shrink(),
+            error: (_, __) => const SizedBox.shrink(),
+            data: (data) {
+              final analytics = data['analytics'];
+              final a = analytics is Map ? Map<String, dynamic>.from(analytics) : <String, dynamic>{};
+              final last = data['lastPeriod'];
+              final lp = last is Map ? Map<String, dynamic>.from(last) : <String, dynamic>{};
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (lp['startDate'] != null)
+                    Text(
+                      'Last period started ${lp['startDate']}',
+                      style: const TextStyle(color: _ink, fontSize: 11, fontWeight: FontWeight.w600),
+                    ),
+                  if (a['averageCycleLength'] != null)
+                    Text(
+                      'Average cycle ${ (a['averageCycleLength'] as num).round()} days · ${a['validCycleCount'] ?? 0} cycles',
+                      style: const TextStyle(color: _muted, fontSize: 9),
+                    ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 8),
+          patterns.when(
+            loading: () => const SizedBox.shrink(),
+            error: (_, __) => const SizedBox.shrink(),
+            data: (data) {
+              final ps = data['patterns'];
+              final list = ps is List ? ps : const [];
+              if (list.isEmpty) return const SizedBox.shrink();
+              return Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final p in list.take(4))
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: .7),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(p.toString(), style: const TextStyle(color: _plum, fontSize: 9)),
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _InsightPill extends StatelessWidget {
+  const _InsightPill({required this.label, required this.value, required this.color});
+
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: .10),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: .2)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: TextStyle(color: color, fontSize: 8, fontWeight: FontWeight.w700)),
+          Text(value, style: const TextStyle(color: _ink, fontSize: 10, fontWeight: FontWeight.w700)),
+        ],
+      ),
+    );
+  }
 }

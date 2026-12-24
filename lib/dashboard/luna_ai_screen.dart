@@ -2,18 +2,114 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../backend/backend_api.dart';
 import '../backend/backend_providers.dart';
 import '../core/widgets/luna_avatar.dart';
+import '../core/widgets/luna_chatbot_fab.dart';
 import '../routing/app_routes.dart';
-import 'sexual_health_models.dart';
-import 'sexual_health_widgets.dart';
 
 const _ink = Color(0xFF49364F);
 const _muted = Color(0xFF8C7C90);
+const _rose = Color(0xFFCE789D);
+const _plum = Color(0xFF755B88);
 
-/// Entry screen for the Luna AI assistant.
-class LunaAiScreen extends StatelessWidget {
+class _ChatMessage {
+  _ChatMessage({required this.isUser, required this.text});
+  final bool isUser;
+  final String text;
+}
+
+class LunaAiScreen extends ConsumerStatefulWidget {
   const LunaAiScreen({super.key});
+
+  @override
+  ConsumerState<LunaAiScreen> createState() => _LunaAiScreenState();
+}
+
+class _LunaAiScreenState extends ConsumerState<LunaAiScreen> {
+  final TextEditingController _input = TextEditingController();
+  final ScrollController _scroll = ScrollController();
+  final List<_ChatMessage> _messages = [];
+  String? _sessionId;
+  Map<String, dynamic>? _pendingQuestion;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _messages.add(_ChatMessage(
+      isUser: false,
+      text: "Hi, I'm Luna. Ask me about your cycle, symptoms, or wellbeing. "
+          "I use your saved records and never diagnose.",
+    ));
+  }
+
+  @override
+  void dispose() {
+    _input.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send([String? text]) async {
+    final message = (text ?? _input.text).trim();
+    if (message.isEmpty || _loading) return;
+    setState(() {
+      _messages.add(_ChatMessage(isUser: true, text: message));
+      _loading = true;
+    });
+    _input.clear();
+    _scrollToBottom();
+    try {
+      final api = ref.read(backendApiProvider);
+      if (_sessionId == null) {
+        final session = await api.createPeriodSupportSession();
+        _sessionId = (session['data'] as Map<String, dynamic>)['id'].toString();
+      }
+      if (_pendingQuestion != null) {
+        final qid = (_pendingQuestion!['id'] ?? '').toString();
+        final response = await api.submitPeriodSupportAnswer(_sessionId!, qid, message);
+        final reply = response['message']?.toString() ?? 'Thank you.';
+        setState(() {
+          _messages.add(_ChatMessage(isUser: false, text: reply));
+          _pendingQuestion = null;
+        });
+      } else {
+        final response = await api.sendPeriodSupportMessage(_sessionId!, message);
+        final reply = response['message']?.toString() ?? 'I am here to help.';
+        setState(() {
+          _messages.add(_ChatMessage(isUser: false, text: reply));
+          final fq = response['followUpQuestion'];
+          if (fq is Map<String, dynamic>) {
+            _pendingQuestion = fq;
+            final prompt = fq['prompt']?.toString();
+            if (prompt != null && prompt.isNotEmpty) {
+              _messages.add(_ChatMessage(isUser: false, text: prompt));
+            }
+          }
+        });
+      }
+    } catch (e) {
+      setState(() {
+        _messages.add(_ChatMessage(isUser: false, text: 'Sorry, I could not reach the server: $e'));
+      });
+    } finally {
+      setState(() => _loading = false);
+      _scrollToBottom();
+    }
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.animateTo(
+          _scroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -25,76 +121,135 @@ class LunaAiScreen extends StatelessWidget {
           'Luna AI',
           style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: -.4),
         ),
+        actions: [
+          IconButton(
+            tooltip: 'Period Support',
+            icon: const Icon(Icons.water_drop_rounded),
+            onPressed: () => context.push(AppRoutes.periodSupport),
+          ),
+        ],
       ),
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(child: const LunaAvatar(size: 96)),
-              const SizedBox(height: 20),
-              Text(
-                "Hi, I'm Luna",
-                textAlign: TextAlign.center,
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -.4,
-                  color: dark ? Colors.white : _ink,
-                ),
+        child: Column(
+          children: [
+            Expanded(
+              child: ListView.builder(
+                controller: _scroll,
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                itemCount: _messages.length + (_loading ? 1 : 0),
+                itemBuilder: (context, index) {
+                  if (index == _messages.length) {
+                    return const _TypingBubble();
+                  }
+                  final m = _messages[index];
+                  return _Bubble(message: m);
+                },
               ),
-              const SizedBox(height: 8),
-              Text(
-                'Your private assistant for questions about your cycle, '
-                'symptoms and wellbeing.',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  height: 1.4,
-                  color: dark ? Colors.white70 : _muted,
-                ),
-              ),
-              const SizedBox(height: 24),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surface,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(
-                    color: theme.colorScheme.primary.withValues(alpha: .18),
-                  ),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+            ),
+            if (_messages.length <= 2)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
                   children: [
-                    Icon(
-                      Icons.auto_awesome_rounded,
-                      size: 20,
-                      color: theme.colorScheme.primary,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        'The conversation view will appear here once the '
-                        'Luna AI service is connected. The floating button '
-                        'is ready on every page.',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          height: 1.4,
-                          color: dark ? Colors.white70 : _muted,
-                        ),
+                    for (final q in const [
+                      'My last period',
+                      'Next period prediction',
+                      'Cycle regularity',
+                      'Period symptoms',
+                    ])
+                      ActionChip(
+                        label: Text(q, style: const TextStyle(fontSize: 11)),
+                        onPressed: () => _send(q),
                       ),
-                    ),
                   ],
                 ),
               ),
-              const SizedBox(height: 24),
-              OutlinedButton.icon(
-                onPressed: () => context.push(AppRoutes.periodSupport),
-                icon: const Icon(Icons.water_drop_rounded, size: 16),
-                label: const Text('Open Period Support'),
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surface,
+                border: Border(top: BorderSide(color: const Color(0xFFF0E7F0))),
               ),
-              const SizedBox(height: 24),
-              const _SexualHealthQuestions(),
-            ],
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _input,
+                      onSubmitted: (_) => _send(),
+                      decoration: InputDecoration(
+                        hintText: 'Ask Luna...',
+                        filled: true,
+                        fillColor: dark ? Colors.white10 : const Color(0xFFF8F3FA),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(24),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _loading ? null : () => _send(),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _rose,
+                      shape: const CircleBorder(),
+                      padding: const EdgeInsets.all(12),
+                    ),
+                    child: const Icon(Icons.send_rounded, size: 18),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      floatingActionButton: const LunaChatbotFab(),
+    );
+  }
+}
+
+class _Bubble extends StatelessWidget {
+  const _Bubble({required this.message});
+
+  final _ChatMessage message;
+
+  @override
+  Widget build(BuildContext context) {
+    final isUser = message.isUser;
+    return Align(
+      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        constraints: const BoxConstraints(maxWidth: 320),
+        decoration: BoxDecoration(
+          gradient: isUser
+              ? const LinearGradient(colors: [_rose, _plum])
+              : const LinearGradient(colors: [Color(0xFFFFF7FB), Color(0xFFF3EFFA)]),
+          borderRadius: BorderRadius.only(
+            topLeft: const Radius.circular(18),
+            topRight: const Radius.circular(18),
+            bottomLeft: Radius.circular(isUser ? 18 : 4),
+            bottomRight: Radius.circular(isUser ? 4 : 18),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: _plum.withValues(alpha: .06),
+              blurRadius: 8,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Text(
+          message.text,
+          style: TextStyle(
+            color: isUser ? Colors.white : _ink,
+            fontSize: 13,
+            height: 1.4,
           ),
         ),
       ),
@@ -102,147 +257,26 @@ class LunaAiScreen extends StatelessWidget {
   }
 }
 
-class _SexualHealthQuestions extends ConsumerStatefulWidget {
-  const _SexualHealthQuestions();
-
-  @override
-  ConsumerState<_SexualHealthQuestions> createState() =>
-      _SexualHealthQuestionsState();
-}
-
-class _SexualHealthQuestionsState
-    extends ConsumerState<_SexualHealthQuestions> {
-  String? _concern;
+class _TypingBubble extends StatelessWidget {
+  const _TypingBubble();
 
   @override
   Widget build(BuildContext context) {
-    return ShCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Sexual health questions',
-            style: TextStyle(
-              color: shInk,
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 4),
-          const Text(
-            'Pick a topic. Luna asks one question at a time and never diagnoses.',
-            style: TextStyle(color: shMuted, fontSize: 10, height: 1.4),
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final entry in shConcerns.entries)
-                ChoiceChip(
-                  label: Text(entry.value, style: const TextStyle(fontSize: 10)),
-                  selected: _concern == entry.key,
-                  onSelected: (s) =>
-                      setState(() => _concern = s ? entry.key : null),
-                ),
-            ],
-          ),
-          if (_concern != null) ...[
-            const SizedBox(height: 12),
-            _QuestionCard(concern: _concern!),
-          ],
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
-            onPressed: () => context.push(AppRoutes.sexualHealth),
-            icon: const Icon(Icons.favorite_border, size: 16),
-            label: const Text('Open sexual health check-in'),
-          ),
-        ],
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF3EFFA),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: const SizedBox(
+          width: 36,
+          height: 12,
+          child: CircularProgressIndicator(color: _plum, strokeWidth: 2),
+        ),
       ),
-    );
-  }
-}
-
-class _QuestionCard extends ConsumerWidget {
-  const _QuestionCard({required this.concern});
-  final String concern;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final q = ref.watch(sexualHealthQuestionProvider(concern));
-    return q.when(
-      loading: () => const Padding(
-        padding: EdgeInsets.all(8),
-        child: CircularProgressIndicator(color: shRose, strokeWidth: 2),
-      ),
-      error: (e, _) => Text(
-        'Could not load question: $e',
-        style: const TextStyle(color: shMuted, fontSize: 10),
-      ),
-      data: (data) {
-        final urgent = data['urgent'] == true;
-        final support = data['stopRoutineQuestions'] == true &&
-            data['message'] != null &&
-            !urgent;
-        final message = data['message']?.toString();
-        final question = data['question']?.toString();
-        final sensitive = data['sensitive'] == true;
-        if (urgent) {
-          return ShAlert(text: message ?? 'Urgent care may be needed.', urgent: true);
-        }
-        if (support) {
-          return ShAlert(
-            text: message ?? 'Your safety matters.',
-            urgent: false,
-            icon: Icons.favorite_border_rounded,
-          );
-        }
-        if (question == null) {
-          return ShEmpty(message ?? 'I have the details you shared so far.');
-        }
-        return ShCard(
-          gradient: const [Color(0xFFFFF0F4), Color(0xFFFFFCFD)],
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (sensitive)
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 6),
-                  child: Text(
-                    'Sensitive question — you can skip it.',
-                    style: TextStyle(color: shMuted, fontSize: 9),
-                  ),
-                ),
-              Text(
-                question,
-                style: const TextStyle(
-                  color: shInk,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  height: 1.4,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  TextButton(
-                    onPressed: () {},
-                    child: const Text('Skip', style: TextStyle(fontSize: 11)),
-                  ),
-                  const Spacer(),
-                  FilledButton.tonal(
-                    onPressed: () => context.push(AppRoutes.sexualHealth),
-                    child: const Text(
-                      'Answer in check-in',
-                      style: TextStyle(fontSize: 11),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        );
-      },
     );
   }
 }
