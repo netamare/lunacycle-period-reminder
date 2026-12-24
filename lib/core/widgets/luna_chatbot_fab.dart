@@ -30,7 +30,7 @@ class _LunaChatbotFabState extends ConsumerState<LunaChatbotFab> {
     if (_navigating) return;
     _navigating = true;
     HapticFeedback.lightImpact();
-    context.push(AppRoutes.lunaAi);
+    context.push(AppRoutes.support);
     WidgetsBinding.instance.addPostFrameCallback((_) => _navigating = false);
   }
 

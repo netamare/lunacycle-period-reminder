@@ -87,6 +87,12 @@ class LunaAiScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 24),
+              OutlinedButton.icon(
+                onPressed: () => context.push(AppRoutes.periodSupport),
+                icon: const Icon(Icons.water_drop_rounded, size: 16),
+                label: const Text('Open Period Support'),
+              ),
+              const SizedBox(height: 24),
               const _SexualHealthQuestions(),
             ],
           ),

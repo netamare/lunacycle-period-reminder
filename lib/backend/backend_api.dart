@@ -257,6 +257,52 @@ class BackendApi {
     return get('/api/health-patterns/cycle-patterns', query: query.isEmpty ? null : query);
   }
 
+  // Period support
+  Future<Map<String, dynamic>> periodSupportOptions() =>
+      get('/api/ai/period-support/options');
+
+  Future<Map<String, dynamic>> periodSupportSummary() =>
+      get('/api/ai/period-support/summary');
+
+  Future<Map<String, dynamic>> periodSupportPredictions() =>
+      get('/api/ai/period-support/predictions');
+
+  Future<Map<String, dynamic>> periodSupportPatterns() =>
+      get('/api/ai/period-support/patterns');
+
+  Future<Map<String, dynamic>> createPeriodSupportSession() =>
+      post('/api/ai/period-support/sessions', <String, dynamic>{});
+
+  Future<Map<String, dynamic>> listPeriodSupportSessions() =>
+      get('/api/ai/period-support/sessions');
+
+  Future<Map<String, dynamic>> getPeriodSupportSession(String id) =>
+      get('/api/ai/period-support/sessions/$id');
+
+  Future<Map<String, dynamic>> sendPeriodSupportMessage(
+    String sessionId,
+    String message, {
+    String? selectedOption,
+  }) {
+    final body = <String, dynamic>{'message': message};
+    if (selectedOption != null) body['selectedOption'] = selectedOption;
+    return post('/api/ai/period-support/sessions/$sessionId/messages', body);
+  }
+
+  Future<Map<String, dynamic>> submitPeriodSupportAnswer(
+    String sessionId,
+    String questionId,
+    String answer,
+  ) =>
+      post('/api/ai/period-support/sessions/$sessionId/answers', {
+        'questionId': questionId,
+        'answer': answer,
+      });
+
+  Future<void> deletePeriodSupportSession(String id) async {
+    await delete('/api/ai/period-support/sessions/$id');
+  }
+
   // Sexual health
   Future<Map<String, dynamic>> createSexualHealthCheckIn(
     Map<String, dynamic> body,

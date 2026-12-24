@@ -10,6 +10,9 @@ import '../auth/auth_screens.dart';
 import '../dashboard/dashboard_screen.dart';
 import '../dashboard/luna_ai_screen.dart';
 import '../dashboard/sexual_health_screen.dart';
+import '../dashboard/support_categories_screen.dart';
+import '../dashboard/support_topic_screen.dart';
+import '../dashboard/period_support_screen.dart';
 import '../auth/onboarding_screen.dart';
 import 'app_routes.dart';
 
@@ -61,6 +64,22 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const SexualHealthScreen(),
       ),
       GoRoute(
+        path: AppRoutes.support,
+        name: 'support',
+        builder: (context, state) => const SupportCategoriesScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.periodSupport,
+        name: 'period-support',
+        builder: (context, state) => const PeriodSupportScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.healthEmotionSupport,
+        name: 'health-emotion-support',
+        builder: (context, state) =>
+            const SupportTopicScreen(title: 'Health and Emotion Support'),
+      ),
+      GoRoute(
         path: AppRoutes.onboarding,
         name: 'onboarding',
         builder: (context, state) => OnboardingScreen(
@@ -107,6 +126,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         return AppRoutes.login;
       }
       if (location == AppRoutes.sexualHealth && !signedIn) {
+        return AppRoutes.login;
+      }
+      if (location == AppRoutes.support && !signedIn) {
+        return AppRoutes.login;
+      }
+      if (location == AppRoutes.periodSupport && !signedIn) {
+        return AppRoutes.login;
+      }
+      if (location == AppRoutes.healthEmotionSupport && !signedIn) {
         return AppRoutes.login;
       }
       if (location == AppRoutes.onboarding && !signedIn) {
