@@ -2,14 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../backend/backend_api.dart';
 import '../backend/backend_providers.dart';
-import '../core/widgets/luna_avatar.dart';
 import '../core/widgets/luna_chatbot_fab.dart';
 import '../routing/app_routes.dart';
 
 const _ink = Color(0xFF49364F);
-const _muted = Color(0xFF8C7C90);
 const _rose = Color(0xFFCE789D);
 const _plum = Color(0xFF755B88);
 
