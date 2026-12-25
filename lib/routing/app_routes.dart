@@ -10,5 +10,6 @@ abstract final class AppRoutes {
   static const sexualHealth = '/sexual-health';
   static const support = '/support';
   static const periodSupport = '/period-support';
+  static const sexualSupport = '/sexual-support';
   static const healthEmotionSupport = '/health-emotion-support';
 }

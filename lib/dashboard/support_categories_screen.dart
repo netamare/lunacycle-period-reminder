@@ -66,7 +66,7 @@ class SupportCategoriesScreen extends StatelessWidget {
                     _SupportCard(
                       title: 'Sexual Support',
                       icon: Icons.shield_rounded,
-                      route: AppRoutes.sexualHealth,
+                      route: AppRoutes.sexualSupport,
                     ),
                   ],
                 ),

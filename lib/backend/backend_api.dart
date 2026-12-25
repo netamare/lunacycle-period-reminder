@@ -303,6 +303,49 @@ class BackendApi {
     await delete('/api/ai/period-support/sessions/$id');
   }
 
+  // Sexual support (AI)
+  Future<Map<String, dynamic>> sexualSupportOptions() =>
+      get('/api/ai/sexual-support/options');
+
+  Future<Map<String, dynamic>> sexualSupportSummary() =>
+      get('/api/ai/sexual-support/summary');
+
+  Future<Map<String, dynamic>> sexualSupportPatterns() =>
+      get('/api/ai/sexual-support/patterns');
+
+  Future<Map<String, dynamic>> createSexualSupportSession() =>
+      post('/api/ai/sexual-support/sessions', <String, dynamic>{});
+
+  Future<Map<String, dynamic>> listSexualSupportSessions() =>
+      get('/api/ai/sexual-support/sessions');
+
+  Future<Map<String, dynamic>> getSexualSupportSession(String id) =>
+      get('/api/ai/sexual-support/sessions/$id');
+
+  Future<Map<String, dynamic>> sendSexualSupportMessage(
+    String sessionId,
+    String message, {
+    String? selectedOption,
+  }) {
+    final body = <String, dynamic>{'message': message};
+    if (selectedOption != null) body['selectedOption'] = selectedOption;
+    return post('/api/ai/sexual-support/sessions/$sessionId/messages', body);
+  }
+
+  Future<Map<String, dynamic>> submitSexualSupportAnswer(
+    String sessionId,
+    String questionId,
+    String answer,
+  ) =>
+      post('/api/ai/sexual-support/sessions/$sessionId/answers', {
+        'questionId': questionId,
+        'answer': answer,
+      });
+
+  Future<void> deleteSexualSupportSession(String id) async {
+    await delete('/api/ai/sexual-support/sessions/$id');
+  }
+
   // Sexual health
   Future<Map<String, dynamic>> createSexualHealthCheckIn(
     Map<String, dynamic> body,

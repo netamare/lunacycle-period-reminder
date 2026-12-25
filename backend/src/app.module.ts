@@ -10,6 +10,7 @@ import { SymptomsModule } from './symptoms/symptoms.module';
 import { HealthPatternsModule } from './health-patterns/health-patterns.module';
 import { SexualHealthModule } from './sexual-health/sexual-health.module';
 import { PeriodSupportModule } from './period-support/period-support.module';
+import { SexualSupportModule } from './sexual-support/sexual-support.module';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -31,6 +32,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     HealthPatternsModule,
     SexualHealthModule,
     PeriodSupportModule,
+    SexualSupportModule,
   ],
   controllers: [AppController],
   providers: [AppService],

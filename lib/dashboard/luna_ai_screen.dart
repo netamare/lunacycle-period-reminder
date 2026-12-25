@@ -126,6 +126,11 @@ class _LunaAiScreenState extends ConsumerState<LunaAiScreen> {
             icon: const Icon(Icons.water_drop_rounded),
             onPressed: () => context.push(AppRoutes.periodSupport),
           ),
+          IconButton(
+            tooltip: 'Sexual Support',
+            icon: const Icon(Icons.shield_rounded),
+            onPressed: () => context.push(AppRoutes.sexualSupport),
+          ),
         ],
       ),
       body: SafeArea(
