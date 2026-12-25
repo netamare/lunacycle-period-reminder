@@ -24,3 +24,5 @@ In Supabase Dashboard, open **Authentication → Providers → Email** and enabl
 New accounts with confirmation enabled are told to verify their address and remain on the registration screen. After clicking the email link, users can log in; unverified accounts cannot enter the dashboard. Password recovery sends Supabase's reset email.
 
 Firebase Core remains a dependency because other project features may use Firebase. Firebase Auth and Google Sign-In are removed.
+
+
