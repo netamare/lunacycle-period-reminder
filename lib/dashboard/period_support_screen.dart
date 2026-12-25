@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -27,6 +29,14 @@ const _options = <({String key, String label, String desc, IconData icon, Color 
   (key: 'PERIOD_SYMPTOMS', label: 'Symptoms', desc: 'Symptom patterns.', icon: Icons.healing_rounded, color: Color(0xFFE6B66E)),
 ];
 
+class _PSMessage {
+  _PSMessage({required this.isUser, required this.text, this.data, this.followUp});
+  final bool isUser;
+  final String text;
+  final Map<String, dynamic>? data;
+  final Map<String, dynamic>? followUp;
+}
+
 class PeriodSupportScreen extends ConsumerStatefulWidget {
   const PeriodSupportScreen({super.key});
 
@@ -35,76 +45,148 @@ class PeriodSupportScreen extends ConsumerStatefulWidget {
 }
 
 class _PeriodSupportScreenState extends ConsumerState<PeriodSupportScreen> {
-  bool _loading = false;
-  String? _error;
-  Map<String, dynamic>? _result;
-  String? _sessionId;
-  Map<String, dynamic>? _followUp;
+  final TextEditingController _input = TextEditingController();
+  final ScrollController _scroll = ScrollController();
   final TextEditingController _answerController = TextEditingController();
+  final List<_PSMessage> _messages = [];
+  String? _sessionId;
+  Map<String, dynamic>? _pendingFollowUp;
+  String? _pendingQuestionId;
+  bool _loading = false;
   bool _submittingAnswer = false;
-  String? _selectedKey;
+
+  @override
+  void initState() {
+    super.initState();
+    _messages.add(_PSMessage(
+      isUser: false,
+      text: "Hi, I'm Luna. I can help with your period and cycle questions. "
+          "Choose a topic below or type a question. I use your saved records and never diagnose.",
+    ));
+  }
 
   @override
   void dispose() {
+    _input.dispose();
+    _scroll.dispose();
     _answerController.dispose();
     super.dispose();
   }
 
-  Future<void> _run(String key) async {
+  Future<void> _createSessionIfNeeded() async {
+    if (_sessionId != null) return;
+    final api = ref.read(backendApiProvider);
+    final session = await api.createPeriodSupportSession();
+    _sessionId = (session['data'] as Map<String, dynamic>)['id'].toString();
+  }
+
+  Future<void> _handleResponse(Map<String, dynamic> response) async {
+    final msg = response['message']?.toString() ?? 'Done.';
+    final data = response['data'];
+    final dataMap = data is Map<String, dynamic>
+        ? data
+        : (data is Map ? Map<String, dynamic>.from(data) : null);
+    final fq = response['followUpQuestion'];
+    Map<String, dynamic>? followUp;
+    if (fq is Map<String, dynamic>) {
+      followUp = fq;
+    } else if (fq is Map) {
+      followUp = Map<String, dynamic>.from(fq);
+    }
     setState(() {
-      _loading = true;
-      _error = null;
-      _result = null;
-      _followUp = null;
-      _selectedKey = key;
-      _answerController.clear();
+      _messages.add(_PSMessage(isUser: false, text: msg, data: dataMap, followUp: followUp));
+      _pendingFollowUp = followUp;
+      _pendingQuestionId = followUp?['id']?.toString();
     });
+  }
+
+  Future<void> _sendOption(String key, String label) async {
+    if (_loading) return;
+    setState(() {
+      _messages.add(_PSMessage(isUser: true, text: label));
+      _loading = true;
+    });
+    _scrollToBottom();
     try {
+      await _createSessionIfNeeded();
       final api = ref.read(backendApiProvider);
-      final session = await api.createPeriodSupportSession();
-      final sessionId = (session['data'] as Map<String, dynamic>)['id'].toString();
       final response = await api.sendPeriodSupportMessage(
-        sessionId,
+        _sessionId!,
         key,
         selectedOption: key,
       );
-      setState(() {
-        _sessionId = sessionId;
-        _result = response;
-        final fq = response['followUpQuestion'];
-        if (fq is Map<String, dynamic>) _followUp = fq;
-      });
+      await _handleResponse(response);
     } catch (e) {
-      setState(() => _error = e.toString());
+      setState(() {
+        _messages.add(_PSMessage(isUser: false, text: 'Sorry, I could not reach the server: $e'));
+      });
     } finally {
       setState(() => _loading = false);
+      _scrollToBottom();
+    }
+  }
+
+  Future<void> _send([String? text]) async {
+    final message = (text ?? _input.text).trim();
+    if (message.isEmpty || _loading) return;
+    setState(() {
+      _messages.add(_PSMessage(isUser: true, text: message));
+      _loading = true;
+    });
+    _input.clear();
+    _scrollToBottom();
+    try {
+      await _createSessionIfNeeded();
+      final api = ref.read(backendApiProvider);
+      final response = await api.sendPeriodSupportMessage(_sessionId!, message);
+      await _handleResponse(response);
+    } catch (e) {
+      setState(() {
+        _messages.add(_PSMessage(isUser: false, text: 'Sorry, I could not reach the server: $e'));
+      });
+    } finally {
+      setState(() => _loading = false);
+      _scrollToBottom();
     }
   }
 
   Future<void> _submitAnswer() async {
-    if (_sessionId == null || _followUp == null) return;
+    if (_sessionId == null || _pendingFollowUp == null) return;
     final answer = _answerController.text.trim();
     if (answer.isEmpty) return;
     setState(() => _submittingAnswer = true);
     try {
       final api = ref.read(backendApiProvider);
-      final qid = (_followUp!['id'] ?? '').toString();
+      final qid = _pendingQuestionId ?? (_pendingFollowUp!['id']?.toString() ?? '');
       final response = await api.submitPeriodSupportAnswer(_sessionId!, qid, answer);
+      final msg = response['message']?.toString() ?? 'Thank you.';
       setState(() {
-        _followUp = null;
+        _messages.add(_PSMessage(isUser: true, text: answer));
+        _messages.add(_PSMessage(isUser: false, text: msg));
+        _pendingFollowUp = null;
+        _pendingQuestionId = null;
         _answerController.clear();
-        // Append confirmation to message.
-        final msg = response['message']?.toString();
-        if (msg != null && _result != null) {
-          _result = Map<String, dynamic>.from(_result!)
-            ..['message'] = '${_result!['message']}\n\n$msg';
-        }
       });
     } catch (e) {
-      setState(() => _error = e.toString());
+      setState(() {
+        _messages.add(_PSMessage(isUser: false, text: 'Sorry, I could not reach the server: $e'));
+      });
     } finally {
       setState(() => _submittingAnswer = false);
+      _scrollToBottom();
     }
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.animateTo(
+          _scroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+    });
   }
 
   @override
@@ -126,40 +208,90 @@ class _PeriodSupportScreenState extends ConsumerState<PeriodSupportScreen> {
         ],
       ),
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _HeroCard(),
-              const SizedBox(height: 16),
-              Text(
-                'Choose a topic. Luna uses your recorded cycle data.',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: dark ? Colors.white70 : _muted,
+        child: Column(
+          children: [
+            Expanded(
+              child: ListView.builder(
+                controller: _scroll,
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                itemCount: _messages.length + (_loading ? 1 : 0),
+                itemBuilder: (context, index) {
+                  if (index == _messages.length) {
+                    return const _TypingBubble();
+                  }
+                  final m = _messages[index];
+                  final isLastAssistant = !m.isUser && index == _messages.length - 1;
+                  if (m.isUser) {
+                    return _UserBubble(text: m.text);
+                  }
+                  return _AssistantBubble(
+                    text: m.text,
+                    data: m.data,
+                    followUp: isLastAssistant ? _pendingFollowUp : m.followUp,
+                    answerController: _answerController,
+                    submitting: _submittingAnswer,
+                    onSubmitAnswer: _submitAnswer,
+                  );
+                },
+              ),
+            ),
+            if (_pendingFollowUp == null)
+              SizedBox(
+                height: 46,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                  itemCount: _options.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  itemBuilder: (context, i) {
+                    final opt = _options[i];
+                    return ActionChip(
+                      avatar: Icon(opt.icon, size: 14, color: opt.color),
+                      label: Text(opt.label, style: const TextStyle(fontSize: 11)),
+                      onPressed: _loading ? null : () => _sendOption(opt.key, opt.label),
+                    );
+                  },
                 ),
               ),
-              const SizedBox(height: 12),
-              _OptionGrid(
-                selected: _selectedKey,
-                loading: _loading,
-                onSelect: _run,
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surface,
+                border: Border(top: BorderSide(color: const Color(0xFFF0E7F0))),
               ),
-              const SizedBox(height: 16),
-              if (_loading)
-                const _LoadingCard()
-              else if (_error != null)
-                _ErrorCard(message: _error!, onRetry: _selectedKey == null ? null : () => _run(_selectedKey!))
-              else if (_result != null)
-                _ResultCard(
-                  result: _result!,
-                  followUp: _followUp,
-                  answerController: _answerController,
-                  submitting: _submittingAnswer,
-                  onSubmitAnswer: _submitAnswer,
-                ),
-            ],
-          ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _input,
+                      onSubmitted: (_) => _send(),
+                      decoration: InputDecoration(
+                        hintText: 'Ask about your cycle...',
+                        filled: true,
+                        fillColor: dark ? Colors.white10 : const Color(0xFFF8F3FA),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(24),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _loading ? null : () => _send(),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _rose,
+                      shape: const CircleBorder(),
+                      padding: const EdgeInsets.all(12),
+                    ),
+                    child: const Icon(Icons.send_rounded, size: 18),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
       floatingActionButton: const LunaChatbotFab(),
@@ -167,284 +299,44 @@ class _PeriodSupportScreenState extends ConsumerState<PeriodSupportScreen> {
   }
 }
 
-class _HeroCard extends StatelessWidget {
+class _UserBubble extends StatelessWidget {
+  const _UserBubble({required this.text});
+  final String text;
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFFFFE8F0), Color(0xFFF2E9FB), Color(0xFFE9ECFA)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: Colors.white),
-        boxShadow: [
-          BoxShadow(
-            color: _plum.withValues(alpha: .09),
-            blurRadius: 20,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          const LunaAvatar(size: 52),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Your cycle, understood',
-                  style: TextStyle(
-                    color: _ink,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -.3,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  'Estimates from your saved history. Never a guarantee.',
-                  style: TextStyle(color: _muted, fontSize: 10, height: 1.35),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _OptionGrid extends StatelessWidget {
-  const _OptionGrid({
-    required this.selected,
-    required this.loading,
-    required this.onSelect,
-  });
-
-  final String? selected;
-  final bool loading;
-  final ValueChanged<String> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final columns = constraints.maxWidth >= 520 ? 3 : 2;
-        final gap = 10.0;
-        final width = (constraints.maxWidth - (columns - 1) * gap) / columns;
-        return Wrap(
-          spacing: gap,
-          runSpacing: gap,
-          children: [
-            for (final opt in _options)
-              _OptionCard(
-                opt: opt,
-                width: width,
-                selected: selected == opt.key,
-                disabled: loading,
-                onTap: () => onSelect(opt.key),
-              ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _OptionCard extends StatefulWidget {
-  const _OptionCard({
-    required this.opt,
-    required this.width,
-    required this.selected,
-    required this.disabled,
-    required this.onTap,
-  });
-
-  final ({String key, String label, String desc, IconData icon, Color color}) opt;
-  final double width;
-  final bool selected;
-  final bool disabled;
-  final VoidCallback onTap;
-
-  @override
-  State<_OptionCard> createState() => _OptionCardState();
-}
-
-class _OptionCardState extends State<_OptionCard> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final opt = widget.opt;
-    return Semantics(
-      button: true,
-      selected: widget.selected,
-      label: opt.label,
-      child: GestureDetector(
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTap: widget.disabled ? null : widget.onTap,
-        child: AnimatedScale(
-          scale: _pressed ? .96 : 1,
-          duration: const Duration(milliseconds: 120),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            width: widget.width,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: widget.selected
-                    ? [opt.color.withValues(alpha: .18), Colors.white]
-                    : [Colors.white, const Color(0xFFF8F3FA)],
-              ),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: widget.selected ? opt.color : const Color(0xFFF0E7F0),
-                width: widget.selected ? 1.6 : 1,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: _plum.withValues(alpha: widget.selected ? .12 : .04),
-                  blurRadius: widget.selected ? 14 : 8,
-                  offset: const Offset(0, 4),
-                ),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      colors: [opt.color, opt.color.withValues(alpha: .7)],
-                    ),
-                  ),
-                  child: Icon(opt.icon, color: Colors.white, size: 18),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  opt.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: _ink,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  opt.desc,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: _muted, fontSize: 9, height: 1.3),
-                ),
-              ],
-            ),
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        constraints: const BoxConstraints(maxWidth: 320),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(colors: [_rose, _plum]),
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(18),
+            topRight: Radius.circular(18),
+            bottomLeft: Radius.circular(18),
+            bottomRight: Radius.circular(4),
           ),
         ),
+        child: Text(text, style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.4)),
       ),
     );
   }
 }
 
-class _LoadingCard extends StatelessWidget {
-  const _LoadingCard();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFF0E7F0)),
-      ),
-      child: const Row(
-        children: [
-          SizedBox(
-            width: 22,
-            height: 22,
-            child: CircularProgressIndicator(color: _rose, strokeWidth: 2),
-          ),
-          SizedBox(width: 14),
-          Expanded(
-            child: Text(
-              'Luna is reading your cycle data...',
-              style: TextStyle(color: _muted, fontSize: 12),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ErrorCard extends StatelessWidget {
-  const _ErrorCard({required this.message, this.onRetry});
-
-  final String message;
-  final VoidCallback? onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFF1F3),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: _rose.withValues(alpha: .25)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.error_outline_rounded, color: _rose, size: 18),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Could not load: $message',
-                  style: const TextStyle(color: _ink, fontSize: 11, height: 1.4),
-                ),
-              ),
-            ],
-          ),
-          if (onRetry != null) ...[
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(onPressed: onRetry, child: const Text('Try again')),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _ResultCard extends StatelessWidget {
-  const _ResultCard({
-    required this.result,
-    required this.followUp,
+class _AssistantBubble extends StatelessWidget {
+  const _AssistantBubble({
+    required this.text,
+    this.data,
+    this.followUp,
     required this.answerController,
     required this.submitting,
     required this.onSubmitAnswer,
   });
 
-  final Map<String, dynamic> result;
+  final String text;
+  final Map<String, dynamic>? data;
   final Map<String, dynamic>? followUp;
   final TextEditingController answerController;
   final bool submitting;
@@ -452,94 +344,124 @@ class _ResultCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final message = result['message']?.toString() ?? 'Done.';
-    final data = result['data'];
-    final dataMap = data is Map<String, dynamic>
-        ? data
-        : (data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{});
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFFFFF7FB), Color(0xFFF3EFFA)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white),
-        boxShadow: [
-          BoxShadow(
-            color: _plum.withValues(alpha: .06),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.all(12),
+        constraints: const BoxConstraints(maxWidth: 340),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(colors: [Color(0xFFFFF7FB), Color(0xFFF3EFFA)]),
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(18),
+            topRight: Radius.circular(18),
+            bottomLeft: Radius.circular(4),
+            bottomRight: Radius.circular(18),
           ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const LunaAvatar(size: 28),
-              const SizedBox(width: 8),
-              const Text(
-                'Luna',
-                style: TextStyle(color: _plum, fontSize: 12, fontWeight: FontWeight.w800),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            message,
-            style: const TextStyle(color: _ink, fontSize: 13, height: 1.45),
-          ),
-          const SizedBox(height: 12),
-          _DataSection(data: dataMap),
-          if (followUp != null) ...[
-            const SizedBox(height: 12),
-            _FollowUpCard(
-              followUp: followUp!,
-              controller: answerController,
-              submitting: submitting,
-              onSubmit: onSubmitAnswer,
-            ),
+          boxShadow: [
+            BoxShadow(color: _plum.withValues(alpha: .06), blurRadius: 8, offset: const Offset(0, 3)),
           ],
-          if (result['suggestedActions'] is List &&
-              (result['suggestedActions'] as List).isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                for (final a in (result['suggestedActions'] as List))
-                  ActionChip(
-                    label: Text(
-                      a.toString().replaceAll('_', ' ').toLowerCase(),
-                      style: const TextStyle(fontSize: 10),
-                    ),
-                    onPressed: () {},
-                  ),
+                const LunaAvatar(size: 22),
+                const SizedBox(width: 6),
+                const Text('Luna', style: TextStyle(color: _plum, fontSize: 11, fontWeight: FontWeight.w800)),
               ],
             ),
+            const SizedBox(height: 6),
+            Text(text, style: const TextStyle(color: _ink, fontSize: 13, height: 1.45)),
+            if (data != null && data!.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              _DataSection(data: data!),
+            ],
+            if (followUp != null) ...[
+              const SizedBox(height: 10),
+              _FollowUpCard(
+                followUp: followUp!,
+                controller: answerController,
+                submitting: submitting,
+                onSubmit: onSubmitAnswer,
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
 }
 
+class _TypingBubble extends StatefulWidget {
+  const _TypingBubble();
+  @override
+  State<_TypingBubble> createState() => _TypingBubbleState();
+}
+
+class _TypingBubbleState extends State<_TypingBubble>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 900))
+        ..repeat();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF3EFFA),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: AnimatedBuilder(
+          animation: _c,
+          builder: (_, __) {
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              children: List.generate(3, (i) {
+                final phase = (_c.value * 2 * math.pi) - (i * math.pi / 3);
+                final scale = 0.6 + 0.4 * (0.5 + 0.5 * math.sin(phase));
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: Transform.scale(
+                    scale: scale,
+                    child: Container(
+                      width: 7,
+                      height: 7,
+                      decoration: const BoxDecoration(
+                        color: _plum,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+// Reused data section and helpers below (same as before)
 class _DataSection extends StatelessWidget {
   const _DataSection({required this.data});
-
   final Map<String, dynamic> data;
-
   @override
   Widget build(BuildContext context) {
     if (data.isEmpty) return const SizedBox.shrink();
     final widgets = <Widget>[];
-
-    // Last period
     final lastPeriod = data['lastPeriod'];
     if (lastPeriod is Map) {
       final lp = Map<String, dynamic>.from(lastPeriod);
@@ -554,8 +476,6 @@ class _DataSection extends StatelessWidget {
         ],
       ));
     }
-
-    // Prediction
     final prediction = data['prediction'];
     if (prediction is Map) {
       final p = Map<String, dynamic>.from(prediction);
@@ -564,27 +484,17 @@ class _DataSection extends StatelessWidget {
         icon: Icons.event_rounded,
         color: _plum,
         rows: [
-          if (p['estimatedNextPeriod'] != null)
-            ('Next period', p['estimatedNextPeriod'].toString()),
-          if (p['estimatedOvulationDate'] != null)
-            ('Ovulation', p['estimatedOvulationDate'].toString()),
-          if (p['fertileWindowStart'] != null)
-            ('Fertile window', '${p['fertileWindowStart']} to ${p['fertileWindowEnd']}'),
-          if (p['averageCycleLength'] != null)
-            ('Avg cycle', '${p['averageCycleLength']} days'),
-          if (p['daysRemaining'] != null)
-            ('Days remaining', '${p['daysRemaining']}'),
-          if (p['reliability'] != null)
-            ('Reliability', p['reliability'].toString()),
-          if (p['currentCycleDay'] != null)
-            ('Cycle day', '${p['currentCycleDay']}'),
-          if (p['phase'] != null)
-            ('Phase', p['phase'].toString()),
+          if (p['estimatedNextPeriod'] != null) ('Next period', p['estimatedNextPeriod'].toString()),
+          if (p['estimatedOvulationDate'] != null) ('Ovulation', p['estimatedOvulationDate'].toString()),
+          if (p['fertileWindowStart'] != null) ('Fertile window', '${p['fertileWindowStart']} to ${p['fertileWindowEnd']}'),
+          if (p['averageCycleLength'] != null) ('Avg cycle', '${p['averageCycleLength']} days'),
+          if (p['daysRemaining'] != null) ('Days remaining', '${p['daysRemaining']}'),
+          if (p['reliability'] != null) ('Reliability', p['reliability'].toString()),
+          if (p['currentCycleDay'] != null) ('Cycle day', '${p['currentCycleDay']}'),
+          if (p['phase'] != null) ('Phase', p['phase'].toString()),
         ],
       ));
     }
-
-    // Analytics
     final analytics = data['analytics'];
     if (analytics is Map) {
       final a = Map<String, dynamic>.from(analytics);
@@ -596,13 +506,10 @@ class _DataSection extends StatelessWidget {
           ('Avg cycle length', '${a['averageCycleLength'] == null ? '—' : (a['averageCycleLength'] as num).round()} days'),
           ('Avg period duration', '${a['averagePeriodDuration'] == null ? '—' : (a['averagePeriodDuration'] as num).round()} days'),
           ('Cycles analyzed', '${a['validCycleCount'] ?? 0}'),
-          if (a['cycleVariability'] != null)
-            ('Variability', '${(a['cycleVariability'] as num).toStringAsFixed(1)} days'),
+          if (a['cycleVariability'] != null) ('Variability', '${(a['cycleVariability'] as num).toStringAsFixed(1)} days'),
         ],
       ));
     }
-
-    // Current cycle
     final currentCycle = data['currentCycle'];
     if (currentCycle is Map) {
       final c = Map<String, dynamic>.from(currentCycle);
@@ -616,8 +523,6 @@ class _DataSection extends StatelessWidget {
         ],
       ));
     }
-
-    // Patterns
     final patterns = data['patterns'];
     if (patterns is List && patterns.isNotEmpty) {
       widgets.add(_ChipSection(
@@ -627,20 +532,14 @@ class _DataSection extends StatelessWidget {
         items: patterns.map((e) => e.toString()).toList(),
       ));
     }
-
-    // Records
     final records = data['records'];
     if (records is List && records.isNotEmpty) {
       widgets.add(_RecordsSection(records: records));
     }
-
-    // Symptoms
     final symptoms = data['symptoms'];
     if (symptoms is List && symptoms.isNotEmpty) {
       widgets.add(_SymptomsSection(symptoms: symptoms));
     }
-
-    // Variability standalone
     if (data['variability'] != null && analytics == null) {
       widgets.add(_InfoCard(
         title: 'Regularity',
@@ -652,8 +551,6 @@ class _DataSection extends StatelessWidget {
         ],
       ));
     }
-
-    // recordsCount
     if (data['recordsCount'] != null && records == null && analytics == null && lastPeriod == null && prediction == null) {
       widgets.add(_InfoCard(
         title: 'Records',
@@ -662,7 +559,6 @@ class _DataSection extends StatelessWidget {
         rows: [('Recorded periods', '${data['recordsCount']}')],
       ));
     }
-
     if (widgets.isEmpty) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -677,18 +573,11 @@ class _DataSection extends StatelessWidget {
 }
 
 class _InfoCard extends StatelessWidget {
-  const _InfoCard({
-    required this.title,
-    required this.icon,
-    required this.color,
-    required this.rows,
-  });
-
+  const _InfoCard({required this.title, required this.icon, required this.color, required this.rows});
   final String title;
   final IconData icon;
   final Color color;
   final List<(String, String)> rows;
-
   @override
   Widget build(BuildContext context) {
     final visible = rows.where((r) => r.$2.trim().isNotEmpty && r.$2 != '—' && r.$2 != 'null').toList();
@@ -707,10 +596,7 @@ class _InfoCard extends StatelessWidget {
             children: [
               Icon(icon, color: color, size: 16),
               const SizedBox(width: 6),
-              Text(
-                title,
-                style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w800),
-              ),
+              Text(title, style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w800)),
             ],
           ),
           const SizedBox(height: 8),
@@ -719,16 +605,8 @@ class _InfoCard extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 4),
               child: Row(
                 children: [
-                  SizedBox(
-                    width: 120,
-                    child: Text(row.$1, style: const TextStyle(color: _muted, fontSize: 10)),
-                  ),
-                  Expanded(
-                    child: Text(
-                      row.$2,
-                      style: const TextStyle(color: _ink, fontSize: 10, fontWeight: FontWeight.w700),
-                    ),
-                  ),
+                  SizedBox(width: 120, child: Text(row.$1, style: const TextStyle(color: _muted, fontSize: 10))),
+                  Expanded(child: Text(row.$2, style: const TextStyle(color: _ink, fontSize: 10, fontWeight: FontWeight.w700))),
                 ],
               ),
             ),
@@ -739,18 +617,11 @@ class _InfoCard extends StatelessWidget {
 }
 
 class _ChipSection extends StatelessWidget {
-  const _ChipSection({
-    required this.title,
-    required this.icon,
-    required this.color,
-    required this.items,
-  });
-
+  const _ChipSection({required this.title, required this.icon, required this.color, required this.items});
   final String title;
   final IconData icon;
   final Color color;
   final List<String> items;
-
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -778,10 +649,7 @@ class _ChipSection extends StatelessWidget {
               for (final item in items)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: .10),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
+                  decoration: BoxDecoration(color: color.withValues(alpha: .10), borderRadius: BorderRadius.circular(12)),
                   child: Text(item, style: const TextStyle(color: _ink, fontSize: 10)),
                 ),
             ],
@@ -794,9 +662,7 @@ class _ChipSection extends StatelessWidget {
 
 class _RecordsSection extends StatelessWidget {
   const _RecordsSection({required this.records});
-
   final List<dynamic> records;
-
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -825,17 +691,8 @@ class _RecordsSection extends StatelessWidget {
                   children: [
                     const Icon(Icons.circle, size: 6, color: _rose),
                     const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '${r['startDate'] ?? ''}  →  ${r['endDate'] ?? 'ongoing'}',
-                        style: const TextStyle(color: _ink, fontSize: 10, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    if (r['flow'] != null)
-                      Text(
-                        r['flow'].toString(),
-                        style: const TextStyle(color: _muted, fontSize: 9),
-                      ),
+                    Expanded(child: Text('${r['startDate'] ?? ''}  →  ${r['endDate'] ?? 'ongoing'}', style: const TextStyle(color: _ink, fontSize: 10, fontWeight: FontWeight.w600))),
+                    if (r['flow'] != null) Text(r['flow'].toString(), style: const TextStyle(color: _muted, fontSize: 9)),
                   ],
                 ),
               ),
@@ -847,9 +704,7 @@ class _RecordsSection extends StatelessWidget {
 
 class _SymptomsSection extends StatelessWidget {
   const _SymptomsSection({required this.symptoms});
-
   final List<dynamic> symptoms;
-
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -874,10 +729,7 @@ class _SymptomsSection extends StatelessWidget {
             if (s is Map)
               Padding(
                 padding: const EdgeInsets.only(bottom: 4),
-                child: Text(
-                  '${s['name'] ?? ''}  ·  ${s['date'] ?? ''}',
-                  style: const TextStyle(color: _ink, fontSize: 10),
-                ),
+                child: Text('${s['name'] ?? ''}  ·  ${s['date'] ?? ''}', style: const TextStyle(color: _ink, fontSize: 10)),
               ),
         ],
       ),
@@ -886,18 +738,11 @@ class _SymptomsSection extends StatelessWidget {
 }
 
 class _FollowUpCard extends StatelessWidget {
-  const _FollowUpCard({
-    required this.followUp,
-    required this.controller,
-    required this.submitting,
-    required this.onSubmit,
-  });
-
+  const _FollowUpCard({required this.followUp, required this.controller, required this.submitting, required this.onSubmit});
   final Map<String, dynamic> followUp;
   final TextEditingController controller;
   final bool submitting;
   final VoidCallback onSubmit;
-
   @override
   Widget build(BuildContext context) {
     final question = followUp['prompt']?.toString() ?? followUp['question']?.toString() ?? 'Please provide more details.';
